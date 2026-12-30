@@ -1,8 +1,9 @@
 'use strict';
 /**
  * scene.js - M8 startup splash: GTA-style photo, zoom into her eye, drift
- * video revealed from the pupil, then the owner's M8 drift clip.
- * Frames live in frames.js (512x182 wide cover, 10 fps, 65 frames, RGB24 posterized,
+ * video revealed from the pupil, the owner's M8 drift clip, and at the
+ * end the championship trophy alone on clean black.
+ * Frames live in frames.js (416x148 wide, 10 fps, 93 frames, RGB24 posterized,
  * zlib+base64) and are inflated once, lazily.
  * drawScene(cv, W, H, t): t = seconds into the animation (0..DURATION).
  * cv is a software kit Canvas (canvas.js drawPicture), the same path the
@@ -19,7 +20,7 @@ catch (e) { try { makePicture = require('../../kit/runtime/record').makePicture;
 let FRAMES = null; // loaded lazily: parsing MBs of base64 must not block app start
 function frames() { if (!FRAMES) FRAMES = require('./frames'); return FRAMES; }
 
-const DURATION = 6.5; // seconds, then main.js closes the screen
+const DURATION = 9.3; // seconds, then main.js closes the screen
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const easeInOut = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
@@ -84,8 +85,8 @@ function drawSceneInner(cv, W, H, t) {
         throw new Error('no picture path on canvas');
     }
 
-    // title rises over the last second
-    const titleIn = easeInOut((t - 5.4) / 0.7);
+    // title rises over the drift, then leaves before the trophy finale
+    const titleIn = easeInOut((t - 4.8) / 0.7) * (1 - easeInOut((t - 6.6) / 0.5));
     if (titleIn > 0) {
         const size = H * 0.16;
         const ty = H - H * 0.10 + (1 - titleIn) * H * 0.04;
@@ -95,7 +96,7 @@ function drawSceneInner(cv, W, H, t) {
     }
 
     // fade to black at the very end so the close is not a hard cut
-    const fade = easeInOut((t - (DURATION - 0.5)) / 0.5);
+    const fade = easeInOut((t - (DURATION - 0.35)) / 0.35);
     if (fade > 0) cv.fillRect(0, 0, W, H, alpha('#000000', fade));
 
 }

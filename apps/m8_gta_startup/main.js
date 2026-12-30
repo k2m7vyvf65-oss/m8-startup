@@ -1,6 +1,6 @@
 'use strict';
 /**
- * M8 GTA Startup - a 6.5 second splash: photo zoom into her eye, then the drift video for the BMW M8 Gran Coupe (iDrive 7 / MGU).
+ * M8 GTA Startup - a 9.3 second splash: photo zoom into her eye, the drift video, then the trophy alone on black for the BMW M8 Gran Coupe (iDrive 7 / MGU).
  *
  * How it starts (idrive7-apps kit, cauliflowermossgrape/idrive7-apps):
  *   app.json "autostart": true -> build.py writes mguAppStartType "autostart" into the
@@ -12,7 +12,7 @@
  *     1. on an AUTOSTART start it asks the HMI to open its MAIN state
  *        (ui.open = rhmi.openState, the same call Doom uses to open its GAME
  *        state). If the HMI honours it, the splash plays full-screen and then
- *        closes itself back to the menu after ~6.5 s.
+ *        closes itself back to the menu after ~9.3 s.
  *     2. a home-screen widget (app.json startWidget, like eDrive's): put the big
  *        tile on the home screen and the same animation plays in the tile every
  *        time the home screen shows, then rests on the final frame. A tap opens
