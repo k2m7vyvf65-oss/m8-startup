@@ -1,6 +1,6 @@
 {
   "autostart": true,
-  "description": "A 6.5 second startup splash for the BMW M8 Gran Coupe: GTA-style photo shown in full first (blurred side margins, no crop), smooth zoom into her eye, the owner's M8 drift video revealed from the pupil, M8 title at the end. Drawn in software (no GPU renderer needed). Starts with the car (autostart), plays full-screen if the HMI brings it up, in the big home-screen widget, or from its tile, then closes back to the menu. Reads no vehicle signals, writes nothing to the car.",
+  "description": "A 6.5 second startup splash for the BMW M8 Gran Coupe: GTA-style photo shown in full first (blurred side margins, no crop), smooth zoom into her eye, the owner's M8 drift video revealed from the pupil, M8 title at the end. Full-screen layout through the Store renderer (no bottom bar), software fallback if the renderer is unavailable. Starts with the car (autostart), plays full-screen if the HMI brings it up, in the big home-screen widget, or from its tile, then closes back to the menu. Reads no vehicle signals, writes nothing to the car.",
   "iconGlyph": "M8",
   "id": "m8_gta_startup",
   "loggingId": "OA7M",
@@ -85,37 +85,37 @@
       "type": "choice"
     },
     {
-      "default": "standard",
+      "default": "full",
       "key": "layout",
       "label": "Screen layout",
       "options": [
         [
           "full",
-          "Full screen"
+          "Full screen (default)"
         ],
         [
           "standard",
           "Standard"
         ]
       ],
-      "reset": 1,
+      "reset": 2,
       "type": "choice"
     },
     {
-      "default": "software",
+      "default": "auto",
       "key": "renderer",
       "label": "Renderer",
       "options": [
         [
-          "software",
-          "Software (default)"
+          "auto",
+          "GPU full screen (default)"
         ],
         [
-          "auto",
-          "GPU (experimental)"
+          "software",
+          "Software"
         ]
       ],
-      "reset": 1,
+      "reset": 2,
       "type": "choice"
     }
   ],
@@ -155,5 +155,5 @@
   },
   "title": "M8 Start Up Animation",
   "vendor": "custom",
-  "version": "1.5.0"
+  "version": "1.6.0"
 }

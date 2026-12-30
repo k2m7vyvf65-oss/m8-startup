@@ -10,6 +10,12 @@
  * the car (1.3.2), so it is not used at all any more.
  */
 const zlib = require('zlib');
+// Recorder pictures for the full-screen GPU layout (kit/runtime/record.js,
+// copied beside the app as ./kit/ in the built package). The widget keeps
+// the software Canvas path below.
+let makePicture = null;
+try { makePicture = require('./kit/record').makePicture; }
+catch (e) { try { makePicture = require('../../kit/runtime/record').makePicture; } catch (e2) { /* software only */ } }
 let FRAMES = null; // loaded lazily: parsing MBs of base64 must not block app start
 function frames() { if (!FRAMES) FRAMES = require('./frames'); return FRAMES; }
 
@@ -37,6 +43,23 @@ function frameRGBA(index) {
     return rgba;
 }
 
+const pictures = []; // one Recorder picture per frame, created on first use
+function framePicture(index) {
+    if (!pictures[index]) {
+        const w = frames().width, h = frames().height;
+        pictures[index] = makePicture(w, h, () => {
+            // premultiplied RGBA, a private copy (frameRGBA reuses its buffer)
+            if (!rgb) rgb = zlib.inflateSync(Buffer.from(frames().data, 'base64'));
+            const px = w * h, out = new Uint8Array(px * 4), base = index * px * 3;
+            for (let i = 0, s = base, d = 0; i < px; i++, s += 3, d += 4) {
+                out[d] = rgb[s]; out[d + 1] = rgb[s + 1]; out[d + 2] = rgb[s + 2]; out[d + 3] = 255;
+            }
+            return out;
+        });
+    }
+    return pictures[index];
+}
+
 function drawSceneInner(cv, W, H, t) {
     // dark backdrop with neon edge stripes (fills the sides of the wide screen)
     cv.gradientRect(0, 0, W, H, [[0, '#0a0f1e'], [0.55, '#101828'], [1, '#05070d']]);
@@ -51,7 +74,24 @@ function drawSceneInner(cv, W, H, t) {
     const scale = Math.min(W / frames().width, H / frames().height);
     const vw = frames().width * scale, vh = frames().height * scale;
     const vx = (W - vw) / 2, vy = (H - vh) / 2;
-    if (cv.drawPicture) {
+    if (cv.picture && makePicture) {
+        // Recorder (full-screen GPU layout, or software playback of it):
+        // cover frame behind for the margins, contain frame whole in front
+        const cover = Math.max(W / frames().width, H / frames().height);
+        const cw = frames().width * cover, ch = frames().height * cover;
+        const bx = (W - cw) / 2, by = (H - ch) / 2;
+        if (cv.alpha) cv.alpha(fadeIn);
+        if (cw > vw + 1 || ch > vh + 1) cv.picture(framePicture(index), bx, by, cw, ch);
+        cv.picture(framePicture(index), vx, vy, vw, vh);
+        if (cv.alpha) cv.alpha(1);
+        if (vx > 0) {
+            cv.fillRect(0, 0, vx, H, alpha('#05070d', 0.45 * fadeIn));
+            cv.fillRect(vx + vw, 0, W - vx - vw, H, alpha('#05070d', 0.45 * fadeIn));
+        } else if (vy > 0) {
+            cv.fillRect(0, 0, W, vy, alpha('#05070d', 0.45 * fadeIn));
+            cv.fillRect(0, vy + vh, W, H - vy - vh, alpha('#05070d', 0.45 * fadeIn));
+        }
+    } else if (cv.drawPicture) {
         const cover = Math.max(W / frames().width, H / frames().height);
         const cw = frames().width * cover, ch = frames().height * cover;
         if (cw > vw + 1 || ch > vh + 1) {

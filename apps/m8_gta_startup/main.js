@@ -27,14 +27,18 @@ const mgu = require('./kit/mgu');
 const { Canvas } = require('./kit/canvas');
 const { drawScene, DURATION } = require('./scene');
 
-// Full screen is drawn on a software Canvas and handed to ui.image as a
-// Canvas (display.present sends it straight to the HMI image, exactly like
-// the widget). The Recorder/GPU picture path stayed black on the car, and
-// app.json now defaults renderer=software (reset) so no GPU surface covers
-// the HMI image. The canvas is the HMI image component's full 1600x520:
-// a smaller canvas is shown unscaled in the middle (800x260 looked tiny).
+// True full screen needs the kit's GPU layout (display.js): renderer=auto +
+// layout=full (app.json defaults, reset) puts the renderer's surface over
+// the whole screen; with "bar": false there is no bottom bar, and reading
+// cv.extra makes the page reach down to the screen's bottom instead of
+// stopping above the HMI's bar (the black strip in 1.5.0, which drew in
+// software into the HMI's 1600x520 image only). Frames go through
+// ctx.canvas (a Recorder) + scene.js pictures; the earlier black GPU
+// attempts were the frames.js parser stack overflow, fixed in 1.4.1.
+// If the renderer is unavailable the kit plays the same recording into
+// the HMI image in software, so the splash still shows.
 const W = 1600, H = 520;
-const FPS = 10;                   // software PNG path; time-based, frames skip
+const FPS = 15;                   // time-based, frames skip if needed
 const WIDGET_W = 768, WIDGET_H = 512; // startWidget size 384x256 at scale 2
 
 mgu.run({
@@ -71,22 +75,15 @@ mgu.run({
                 Promise.resolve(ui.close('MAIN')).catch((e) => log.warn('close: ' + e));
             }
         });
-        // clean full screen while playing: hide the HMI bar buttons
-        // (Replay / Settings), bring them back when the splash ends
-        const setBar = guard('setBar', (on) => {
-            if (!ui.visible) return;
-            ['BTN_REPLAY', 'BTN_SETTINGS'].forEach((b) => {
-                Promise.resolve(ui.visible(b, on)).catch(() => {});
-            });
-        });
+        // no bottom bar while playing: app.json "bar": false (kit draws none,
+        // HMI buttons stay under the surface); Settings is the header tab
         const play = guard('play', (why) => {
             playStart = Date.now();
             stopClose();
-            setBar(false);
             log.info('splash playing (' + why + '), ' + seconds() + ' s');
             closeTimer = setTimeout(guard('autoClose', () => {
                 if (settings.get('autoClose') !== false) close();
-                else { playStart = 0; setBar(true); }
+                else { playStart = 0; }
             }), seconds() * 1000 + 250);
             if (closeTimer.unref) closeTimer.unref();
         });
@@ -95,7 +92,7 @@ mgu.run({
             ui.onVisible(guard('onVisible', (name, on) => {
                 if (name !== 'MAIN') return;
                 if (on) play('screen shown');
-                else { stopClose(); playStart = 0; setBar(true); }
+                else { stopClose(); playStart = 0; }
             }));
         }
         if (ui.onClick) {
@@ -105,19 +102,16 @@ mgu.run({
             ctx.onTap(guard('tap', () => { if (settings.get('tapToClose') !== false) close(); }));
         }
 
-        let mainCanvas = null;
         ctx.loop('MAIN', FPS, guard('render', () => {
             if (!playStart) playStart = Date.now();
             const t = Math.min(seconds(), (Date.now() - playStart) / 1000);
-            if (!mainCanvas) mainCanvas = new Canvas(W, H);
-            const cv = mainCanvas.clear('#12002b');
+            const cv = ctx.canvas(W, H);
+            // logical px below the page in the full layout: draw that far
+            // down so the animation fills to the bottom of the screen
+            const fullH = H + (cv.extra || 0);
+            cv.clear('#12002b');
             // scene time is authored for DURATION; stretch it to the chosen length
-            drawScene(cv, W, H, t * (DURATION / seconds()));
-            // posterize to 5 bits/channel: the bilinear upscale otherwise
-            // makes a ~1.3 MB PNG per frame; this halves encode+push cost
-            // with no visible loss on a photo/video splash
-            const d = cv.d;
-            for (let k = 0; k < d.length; k += 4) { d[k] &= 0xf8; d[k + 1] &= 0xf8; d[k + 2] &= 0xf8; }
+            drawScene(cv, W, fullH, t * (DURATION / seconds()));
             return ui.image('MAIN_GFX', cv);
         }));
 
