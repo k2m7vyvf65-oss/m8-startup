@@ -80,12 +80,15 @@ function drawSceneInner(cv, W, H, t) {
 
     // diag line: if the picture ever fails again, a photo shows which frame
     // and what error, instead of a plain black screen
-    const diag = 'v1.4.0 sw f' + index + (lastError ? ' ERR ' + lastError : '');
+    const diag = 'v1.4.1 sw f' + index + (lastError ? ' ERR ' + lastError : '');
     cv.text(diag, 10, H - 8, Math.max(14, H * 0.035), lastError ? '#ff5555' : '#8a93a6',
         { align: 'left', font: 'label' });
 }
 
+let drawing = false; // re-entrancy guard: main + widget loops share this module
 function drawScene(cv, W, H, t) {
+    if (drawing) return; // a frame is already being drawn; skip, never recurse
+    drawing = true;
     try { drawSceneInner(cv, W, H, t); }
     catch (e) {
         // never throw into the render loop, but do not hide the failure
@@ -96,7 +99,7 @@ function drawScene(cv, W, H, t) {
             cv.text('ERR ' + lastError, W * 0.5, H * 0.72, Math.max(16, H * 0.05), '#ff5555',
                 { align: 'center', font: 'label' });
         } catch (e2) { /* ignore */ }
-    }
+    } finally { drawing = false; }
 }
 
 module.exports = { drawScene, DURATION };
