@@ -7,7 +7,8 @@
  * drawScene(cv, W, H, t): t = seconds into the animation (0..DURATION).
  */
 const zlib = require('zlib');
-const FRAMES = require('./frames');
+let FRAMES = null; // loaded lazily: parsing 2.9 MB of base64 must not block app start
+function frames() { if (!FRAMES) FRAMES = require('./frames'); return FRAMES; }
 
 const DURATION = 6.5; // seconds, then main.js closes the screen
 
@@ -20,9 +21,9 @@ let rgba = null;       // reusable RGBA buffer for one frame
 let rgbaIndex = -1;
 
 function frameRGBA(index) {
-    if (!rgb) rgb = zlib.inflateSync(Buffer.from(FRAMES.data, 'base64'));
+    if (!rgb) rgb = zlib.inflateSync(Buffer.from(frames().data, 'base64'));
     if (index === rgbaIndex && rgba) return rgba;
-    const px = FRAMES.width * FRAMES.height;
+    const px = frames().width * frames().height;
     if (!rgba) rgba = new Uint8Array(px * 4);
     const base = index * px * 3;
     for (let i = 0, s = base, d = 0; i < px; i++, s += 3, d += 4) {
@@ -37,15 +38,15 @@ function drawScene(cv, W, H, t) {
     cv.gradientRect(0, 0, W, H, [[0, '#0a0f1e'], [0.55, '#101828'], [1, '#05070d']]);
 
     // video frame, 16:9, fitted inside the canvas and centred
-    const scale = Math.min(W / FRAMES.width, H / FRAMES.height);
-    const vw = FRAMES.width * scale, vh = FRAMES.height * scale;
+    const scale = Math.min(W / frames().width, H / frames().height);
+    const vw = frames().width * scale, vh = frames().height * scale;
     const vx = (W - vw) / 2, vy = (H - vh) / 2;
-    const index = Math.max(0, Math.min(FRAMES.count - 1, Math.floor(t * FRAMES.fps)));
+    const index = Math.max(0, Math.min(frames().count - 1, Math.floor(t * frames().fps)));
     const fadeIn = easeInOut(t / 0.35);
     if (cv.drawPicture) {
-        cv.drawPicture(frameRGBA(index), FRAMES.width, FRAMES.height, vx, vy, vw, vh, fadeIn, null);
+        cv.drawPicture(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh, fadeIn, null);
     } else {
-        cv.drawImage(frameRGBA(index), FRAMES.width, FRAMES.height, vx, vy, vw, vh);
+        cv.drawImage(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh);
     }
 
     // M tricolour stripes on the side bars (wide screen) or top/bottom (widget)

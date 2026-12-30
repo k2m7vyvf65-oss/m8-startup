@@ -28,10 +28,18 @@ const { Canvas } = require('./kit/canvas');
 const { drawScene, DURATION } = require('./scene');
 
 const W = 1600, H = 520;          // kit canvas page size (README 6.2)
-const FPS = 30;                   // software path; GPU renderer ticks faster
+const FPS = 15;                   // software path; GPU renderer ticks faster
 const WIDGET_W = 768, WIDGET_H = 512; // startWidget size 384x256 at scale 2
 
 mgu.run({
+    // autostart apps must provide background(): without it an autostart start has no
+    // RHMI screens and the kit idles forever, so a tile tap never opens the app
+    // (kit/runtime/mgu.js runInner; gforce does the same). Nothing to do back here:
+    // the splash itself runs in start() when the tile/widget opens it.
+    async background(bg) {
+        try { bg.log.info('background start (autostart), waiting for tile/widget'); } catch (e) { /* ignore */ }
+        return {};
+    },
     async start(ctx) {
         const { ui, settings, log } = ctx;
         const guard = (name, fn) => function () {
@@ -102,7 +110,7 @@ mgu.run({
                     if (why === 'shown' || why === 'placed' || why === 'ready') widgetStart = Date.now();
                 }));
             }
-            ctx.widget.loop(12, guard('widgetDraw', () => {
+            ctx.widget.loop(8, guard('widgetDraw', () => {
                 if (!widgetStart) widgetStart = Date.now();
                 const t = Math.min(seconds(), (Date.now() - widgetStart) / 1000);
                 if (!widgetCanvas) widgetCanvas = new Canvas(WIDGET_W, WIDGET_H);

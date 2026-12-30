@@ -22,7 +22,6 @@
           "Settings"
         ]
       ],
-      "chrome": false,
       "kind": "canvas",
       "name": "MAIN",
       "title": "M8 Start Up Animation"
@@ -156,5 +155,5 @@
   },
   "title": "M8 Start Up Animation",
   "vendor": "custom",
-  "version": "1.3.0"
+  "version": "1.3.1"
 }
