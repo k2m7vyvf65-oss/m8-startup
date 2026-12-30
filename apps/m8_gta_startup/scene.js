@@ -7,6 +7,8 @@
  * drawScene(cv, W, H, t): t = seconds into the animation (0..DURATION).
  */
 const zlib = require('zlib');
+let makePicture = null;
+try { makePicture = require('./kit/record').makePicture; } catch (e) { /* software-only */ }
 let FRAMES = null; // loaded lazily: parsing 2.9 MB of base64 must not block app start
 function frames() { if (!FRAMES) FRAMES = require('./frames'); return FRAMES; }
 
@@ -19,6 +21,7 @@ const alpha = (hex, a) => hex + ('0' + Math.round(clamp01(a) * 255).toString(16)
 let rgb = null;        // inflated RGB24 frames
 let rgba = null;       // reusable RGBA buffer for one frame
 let rgbaIndex = -1;
+const pictures = []; // makePicture cache, one per frame index
 
 function frameRGBA(index) {
     if (!rgb) rgb = zlib.inflateSync(Buffer.from(frames().data, 'base64'));
@@ -33,7 +36,7 @@ function frameRGBA(index) {
     return rgba;
 }
 
-function drawScene(cv, W, H, t) {
+function drawSceneInner(cv, W, H, t) {
     // dark backdrop with neon edge stripes (fills the sides of the wide screen)
     cv.gradientRect(0, 0, W, H, [[0, '#0a0f1e'], [0.55, '#101828'], [1, '#05070d']]);
 
@@ -43,9 +46,22 @@ function drawScene(cv, W, H, t) {
     const vx = (W - vw) / 2, vy = (H - vh) / 2;
     const index = Math.max(0, Math.min(frames().count - 1, Math.floor(t * frames().fps)));
     const fadeIn = easeInOut(t / 0.35);
-    if (cv.drawPicture) {
+    // Recorder (GPU/native renderer) has picture(), not drawPicture/drawImage:
+    // calling those threw every frame -> black screen. Software Canvas (widget)
+    // has drawPicture. Pictures are cached per frame; load() must return its
+    // own copy because frameRGBA reuses one buffer.
+    if (cv.picture && makePicture) {
+        if (!pictures[index]) {
+            const idx = index;
+            pictures[idx] = makePicture(frames().width, frames().height,
+                () => new Uint8Array(frameRGBA(idx)));
+        }
+        if (cv.alpha) cv.alpha(fadeIn);
+        cv.picture(pictures[index], vx, vy, vw, vh, 0);
+        if (cv.alpha) cv.alpha(1);
+    } else if (cv.drawPicture) {
         cv.drawPicture(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh, fadeIn, null);
-    } else {
+    } else if (cv.drawImage) {
         cv.drawImage(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh);
     }
 
@@ -71,6 +87,17 @@ function drawScene(cv, W, H, t) {
     // fade to black at the very end so the close is not a hard cut
     const fade = easeInOut((t - (DURATION - 0.5)) / 0.5);
     if (fade > 0) cv.fillRect(0, 0, W, H, alpha('#000000', fade));
+}
+
+function drawScene(cv, W, H, t) {
+    try { drawSceneInner(cv, W, H, t); }
+    catch (e) {
+        // never throw into the render loop: plain backdrop + title instead
+        try {
+            cv.fillRect(0, 0, W, H, '#0a0f1e');
+            cv.text('M8', W * 0.5, H * 0.58, H * 0.22, '#ffffff', { align: 'center', font: 'bold' });
+        } catch (e2) { /* ignore */ }
+    }
 }
 
 module.exports = { drawScene, DURATION };
