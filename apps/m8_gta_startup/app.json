@@ -1,6 +1,6 @@
 {
   "autostart": true,
-  "description": "A 9.3 second startup splash for the BMW M8 Gran Coupe, edge to edge with no margins: whole GTA-style photo (woman, car, logo, no crop) on a Vice City panorama backdrop filling the sides, smooth zoom into her eye, the owner's M8 drift video revealed from the pupil, and at the end of the drift the championship trophy alone emerges from the car and grows on a clean black background (no hands, no seat, no car interior). Full-screen layout through the Store renderer (no bottom bar), software fallback if the renderer is unavailable. Starts with the car (autostart) and asks the HMI to open it on wake for up to 5 minutes (the welcome/driver-profile screen can block it at first; asking stops once it shows, is closed, or the car moves), plays in the big home-screen widget, or from its tile, then closes back to the menu. Reads only the optional vehicle-speed signal to stop asking once driving; writes nothing to the car.",
+  "description": "A 9.3 second startup splash for the BMW M8 Gran Coupe, edge to edge with no margins: whole GTA-style photo (woman, car, logo, no crop) on a Vice City panorama backdrop filling the sides, smooth zoom into her eye, the owner's M8 drift video revealed from the pupil, and at the end of the drift the championship trophy alone emerges from the car and grows on a clean black background (no hands, no seat, no car interior). Full-screen layout through the Store renderer (no bottom bar), software fallback if the renderer is unavailable. Starts with the car (autostart) and asks the HMI to open it on wake and stays pending for up to 5 minutes (the welcome/driver-profile screen can hide the first play, so it cycles and restarts at once when the profile is dismissed; tap, driving, or 5 minutes ends it), plays in the big home-screen widget, or from its tile, then closes back to the menu. Reads only the optional vehicle-speed signal to stop asking once driving; writes nothing to the car.",
   "iconGlyph": "M8",
   "id": "m8_gta_startup",
   "loggingId": "OA7M",
@@ -161,7 +161,7 @@
   },
   "title": "M8 Start Up Animation",
   "vendor": "custom",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "requires": {
     "idrive7-renderd": "2.1.15"
   }
