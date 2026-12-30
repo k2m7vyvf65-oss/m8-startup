@@ -27,8 +27,13 @@ const mgu = require('./kit/mgu');
 const { Canvas } = require('./kit/canvas');
 const { drawScene, DURATION } = require('./scene');
 
-const W = 1600, H = 520;          // kit canvas page size (README 6.2)
-const FPS = 15;                   // software path; GPU renderer ticks faster
+// Full screen is drawn on a software Canvas and handed to ui.image as a
+// Canvas (display.present sends it straight to the HMI image, exactly like
+// the widget). The Recorder/GPU picture path stayed black on the car, and
+// app.json now defaults renderer=software (reset) so no GPU surface covers
+// the HMI image. 800x260 keeps the 1600x520 page aspect; the HMI scales it.
+const W = 800, H = 260;
+const FPS = 10;                   // software PNG path; time-based, frames skip
 const WIDGET_W = 768, WIDGET_H = 512; // startWidget size 384x256 at scale 2
 
 mgu.run({
@@ -90,10 +95,12 @@ mgu.run({
             ctx.onTap(guard('tap', () => { if (settings.get('tapToClose') !== false) close(); }));
         }
 
+        let mainCanvas = null;
         ctx.loop('MAIN', FPS, guard('render', () => {
             if (!playStart) playStart = Date.now();
             const t = Math.min(seconds(), (Date.now() - playStart) / 1000);
-            const cv = ctx.canvas(W, H).clear('#12002b');
+            if (!mainCanvas) mainCanvas = new Canvas(W, H);
+            const cv = mainCanvas.clear('#12002b');
             // scene time is authored for DURATION; stretch it to the chosen length
             drawScene(cv, W, H, t * (DURATION / seconds()));
             return ui.image('MAIN_GFX', cv);

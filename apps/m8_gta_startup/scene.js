@@ -2,14 +2,15 @@
 /**
  * scene.js - M8 startup splash: GTA-style photo, zoom into her eye, drift
  * video revealed from the pupil, then the owner's M8 drift clip.
- * Frames live in frames.js (320x180, 10 fps, 65 frames, RGB24 posterized,
+ * Frames live in frames.js (256x144, 10 fps, 65 frames, RGB24 posterized,
  * zlib+base64) and are inflated once, lazily.
  * drawScene(cv, W, H, t): t = seconds into the animation (0..DURATION).
+ * cv is a software kit Canvas (canvas.js drawPicture), the same path the
+ * home-screen widget uses. The GPU/Recorder picture path showed black on
+ * the car (1.3.2), so it is not used at all any more.
  */
 const zlib = require('zlib');
-let makePicture = null;
-try { makePicture = require('./kit/record').makePicture; } catch (e) { /* software-only */ }
-let FRAMES = null; // loaded lazily: parsing 2.9 MB of base64 must not block app start
+let FRAMES = null; // loaded lazily: parsing MBs of base64 must not block app start
 function frames() { if (!FRAMES) FRAMES = require('./frames'); return FRAMES; }
 
 const DURATION = 6.5; // seconds, then main.js closes the screen
@@ -21,7 +22,7 @@ const alpha = (hex, a) => hex + ('0' + Math.round(clamp01(a) * 255).toString(16)
 let rgb = null;        // inflated RGB24 frames
 let rgba = null;       // reusable RGBA buffer for one frame
 let rgbaIndex = -1;
-const pictures = []; // makePicture cache, one per frame index
+let lastError = '';    // shown on screen (diag line) instead of hiding failures
 
 function frameRGBA(index) {
     if (!rgb) rgb = zlib.inflateSync(Buffer.from(frames().data, 'base64'));
@@ -46,23 +47,12 @@ function drawSceneInner(cv, W, H, t) {
     const vx = (W - vw) / 2, vy = (H - vh) / 2;
     const index = Math.max(0, Math.min(frames().count - 1, Math.floor(t * frames().fps)));
     const fadeIn = easeInOut(t / 0.35);
-    // Recorder (GPU/native renderer) has picture(), not drawPicture/drawImage:
-    // calling those threw every frame -> black screen. Software Canvas (widget)
-    // has drawPicture. Pictures are cached per frame; load() must return its
-    // own copy because frameRGBA reuses one buffer.
-    if (cv.picture && makePicture) {
-        if (!pictures[index]) {
-            const idx = index;
-            pictures[idx] = makePicture(frames().width, frames().height,
-                () => new Uint8Array(frameRGBA(idx)));
-        }
-        if (cv.alpha) cv.alpha(fadeIn);
-        cv.picture(pictures[index], vx, vy, vw, vh, 0);
-        if (cv.alpha) cv.alpha(1);
-    } else if (cv.drawPicture) {
+    if (cv.drawPicture) {
         cv.drawPicture(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh, fadeIn, null);
     } else if (cv.drawImage) {
         cv.drawImage(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh);
+    } else {
+        throw new Error('no drawPicture on canvas');
     }
 
     // M tricolour stripes on the side bars (wide screen) or top/bottom (widget)
@@ -87,15 +77,24 @@ function drawSceneInner(cv, W, H, t) {
     // fade to black at the very end so the close is not a hard cut
     const fade = easeInOut((t - (DURATION - 0.5)) / 0.5);
     if (fade > 0) cv.fillRect(0, 0, W, H, alpha('#000000', fade));
+
+    // diag line: if the picture ever fails again, a photo shows which frame
+    // and what error, instead of a plain black screen
+    const diag = 'v1.4.0 sw f' + index + (lastError ? ' ERR ' + lastError : '');
+    cv.text(diag, 10, H - 8, Math.max(14, H * 0.035), lastError ? '#ff5555' : '#8a93a6',
+        { align: 'left', font: 'label' });
 }
 
 function drawScene(cv, W, H, t) {
     try { drawSceneInner(cv, W, H, t); }
     catch (e) {
-        // never throw into the render loop: plain backdrop + title instead
+        // never throw into the render loop, but do not hide the failure
+        lastError = String((e && e.message) || e).slice(0, 80);
         try {
             cv.fillRect(0, 0, W, H, '#0a0f1e');
-            cv.text('M8', W * 0.5, H * 0.58, H * 0.22, '#ffffff', { align: 'center', font: 'bold' });
+            cv.text('M8', W * 0.5, H * 0.52, H * 0.22, '#ffffff', { align: 'center', font: 'bold' });
+            cv.text('ERR ' + lastError, W * 0.5, H * 0.72, Math.max(16, H * 0.05), '#ff5555',
+                { align: 'center', font: 'label' });
         } catch (e2) { /* ignore */ }
     }
 }
