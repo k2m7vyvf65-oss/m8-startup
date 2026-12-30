@@ -123,6 +123,19 @@ mgu.run({
         let pending = false;      // autostart splash not yet done being seen
         let pendingSince = 0;     // wake timestamp the 5 minute window runs from
         let pendingPoll = null;
+        // 1.10.1: exactly once per wake. The 1.9.3 pending logic treated
+        // every later focus/visibility/home event (including the user
+        // leaving to the radio) as another profile dismissal and kept
+        // reopening/restarting the splash. Once one visible play has run,
+        // or the splash was closed (tap, auto-close, leaving MAIN, driving,
+        // timeout), wakeDone latches: all pending asks/timers are cancelled
+        // and no focus/visibility/widget event can retrigger it until the
+        // next AUTOSTART start. Waiting behind the welcome screen is kept:
+        // while covered/not-yet-seen it stays pending, and the first
+        // dismissal sign restarts it once, immediately, as the one play.
+        let wakeDone = false;     // autostart splash finished for this wake
+        let seenPlay = false;     // current play is (or was) actually in front
+        let dismissalUsed = false; // the one welcome-dismissal restart was used
         let lastFront = null;     // renderer onScreen last poll
         let lastRestart = 0;
         const stopAuto = (why) => {
@@ -140,7 +153,24 @@ mgu.run({
             if (coverPoll) { clearInterval(coverPoll); coverPoll = null; }
             if (coverTimer) { clearTimeout(coverTimer); coverTimer = null; }
         };
-        const close = guard('close', () => {
+        const finishWake = (why) => {
+            if (wakeDone) return;
+            wakeDone = true;
+            pending = false;
+            covered = false;
+            stopAuto('wake splash done: ' + why);
+            stopCoverWatch();
+            if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
+            log.info('autostart: done for this wake (' + why + '), no retrigger until next wake');
+        };
+        const isFront = () => {
+            const vis = !ui.isVisible || ui.isVisible('MAIN');
+            const foc = !ui.hasFocus || ui.hasFocus('MAIN');
+            const gpu = ctx.display && ctx.display.gpu;
+            return vis && foc && !(gpu && gpu.onScreen === false);
+        };
+        const close = guard('close', (why) => {
+            if (autoSplash || pending) finishWake(why || 'splash closed');
             stopAuto('splash closed');
             stopClose();
             stopCoverWatch();
@@ -156,13 +186,20 @@ mgu.run({
         // no bottom bar while playing: app.json "bar": false (kit draws none,
         // HMI buttons stay under the surface); Settings is the header tab
         const play = guard('play', (why) => {
+            if (wakeDone && autoSplash) return; // once per wake, never loop
+            // visibility flicker during the one visible/dismissal play must
+            // not restart its clock (that was part of the loop)
+            if (autoSplash && why === 'screen shown' && playStart &&
+                (seenPlay || dismissalUsed)) return;
             playStart = Date.now();
             covered = false;
+            if (autoSplash && isFront()) seenPlay = true;
             stopCoverWatch();
             stopClose();
             log.info('splash playing (' + why + '), ' + seconds() + ' s');
             closeTimer = setTimeout(guard('autoClose', () => {
-                if (pending && autoSplash && !covered &&
+                if (autoSplash && isFront()) seenPlay = true;
+                if (pending && autoSplash && !covered && !seenPlay && !dismissalUsed &&
                     Date.now() - pendingSince < 5 * 60 * 1000) {
                     // may have played unseen behind the profile screen:
                     // stay up and run it again instead of closing
@@ -171,8 +208,8 @@ mgu.run({
                         ' (still pending, profile may not be dismissed yet)');
                     Promise.resolve(ui.open('MAIN')).catch((e) => log.warn('cycle open: ' + e));
                     play('pending cycle');
-                } else if (settings.get('autoClose') !== false) close();
-                else { playStart = 0; }
+                } else if (settings.get('autoClose') !== false) close('play finished');
+                else { if (autoSplash) finishWake('play finished'); playStart = 0; }
             }), seconds() * 1000 + 250);
             if (closeTimer.unref) closeTimer.unref();
         });
@@ -185,7 +222,11 @@ mgu.run({
             covered = false;
             stopCoverWatch();
             const held = coveredSince ? ((Date.now() - coveredSince) / 1000).toFixed(1) : '?';
-            if (replays < 5) {
+            if (!dismissalUsed && !wakeDone) {
+                dismissalUsed = true;
+                seenPlay = true;
+                pending = false;
+                if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
                 replays++;
                 log.info('autostart: popup cleared (' + why + ', covered ' + held +
                     ' s), replaying splash from start (' + replays + ')');
@@ -195,8 +236,8 @@ mgu.run({
                 playStart = Date.now() - pausedElapsed * 1000;
                 stopClose();
                 closeTimer = setTimeout(guard('autoClose', () => {
-                    if (settings.get('autoClose') !== false) close();
-                    else { playStart = 0; }
+                    if (settings.get('autoClose') !== false) close('resumed play finished');
+                    else { if (autoSplash) finishWake('resumed play finished'); playStart = 0; }
                 }), Math.max(250, (seconds() - pausedElapsed) * 1000 + 250));
                 if (closeTimer.unref) closeTimer.unref();
                 log.info('autostart: popup cleared (' + why + ', covered ' + held + ' s), resuming splash');
@@ -209,6 +250,7 @@ mgu.run({
         // (openState under the popup only flickers focus); the poll
         // below catches the focus flip within 300 ms.
         const reopenAsk = guard('reopenAsk', (why) => {
+            if (wakeDone || seenPlay || dismissalUsed) return;
             if ((!covered && !pending) || !autoSplash) return;
             if (Date.now() - lastReopen < 1200) return;
             lastReopen = Date.now();
@@ -235,17 +277,26 @@ mgu.run({
         // A dismissal sign while pending: restart from the beginning at
         // once (throttled so racing signs cannot double-play).
         const restartPending = guard('restartPending', (why) => {
+            if (wakeDone || dismissalUsed) return;
             if (!pending || !autoSplash || covered) return;
             const now = Date.now();
-            if (now - lastRestart < 2000 || (playStart && now - playStart < 1500)) return;
+            if (now - lastRestart < 2000) return;
             lastRestart = now;
+            dismissalUsed = true;
+            seenPlay = true;
+            pending = false;
+            if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
             replays++;
-            log.info('autostart: ' + why + ' while pending, restarting splash now (' + replays + ')');
+            log.info('autostart: ' + why + ' while pending, restarting splash now once (' + replays + ')');
             play('pending restart: ' + why);
         });
         const startPendingWatch = guard('startPendingWatch', () => {
             if (pendingPoll) return;
             pendingPoll = setInterval(guard('pendingPoll', () => {
+                if (wakeDone || dismissalUsed) {
+                    if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
+                    return;
+                }
                 if (!pending || !autoSplash) {
                     if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
                     return;
@@ -273,11 +324,26 @@ mgu.run({
             ui.onVisible(guard('onVisible', (name, on) => {
                 if (name !== 'MAIN') return;
                 if (on) {
+                    if (wakeDone) {
+                        // MAIN resurfaced after the one wake play (radio,
+                        // focus, visibility): do not play again this wake.
+                        playStart = 0;
+                        log.info('autostart: MAIN visible after wake splash done, not replaying');
+                        return;
+                    }
                     if (auto && !auto.done) {
                         autoSplash = true;
-                        if (!pending) { pending = true; pendingSince = auto.t0; startPendingWatch(); }
+                        if (!pending && !dismissalUsed) { pending = true; pendingSince = auto.t0; startPendingWatch(); }
                     }
                     stopAuto('MAIN visible'); play('screen shown');
+                } else if (wakeDone) {
+                    stopClose(); stopCoverWatch(); covered = false; autoSplash = false; playStart = 0;
+                } else if (autoSplash && (seenPlay || dismissalUsed)) {
+                    // The user left a splash that was actually in front
+                    // (e.g. to the radio), or the one dismissal play ended:
+                    // that is the end for this wake, never reopen it.
+                    finishWake('MAIN hidden after visible play');
+                    stopClose(); stopCoverWatch(); covered = false; autoSplash = false; playStart = 0;
                 } else if (autoSplash && (covered || pending)) {
                     // profile dismissed and HMI fell back to the apps
                     // screen, hiding MAIN: keep the pending splash and
@@ -293,11 +359,12 @@ mgu.run({
         }
         if (ui.onFocus) {
             ui.onFocus(guard('onFocus', (name, on) => {
-                if (name !== 'MAIN' || !autoSplash || !playStart) return;
+                if (name !== 'MAIN' || !autoSplash || !playStart || wakeDone) return;
                 if (!on && !covered) {
                     // profile/welcome popup over the splash: freeze it and
                     // cancel auto-close, or it plays out unseen behind it
                     covered = true;
+                    seenPlay = false; // covered before it was done being seen
                     coveredSince = Date.now();
                     pausedElapsed = Math.min(seconds(), (Date.now() - playStart) / 1000);
                     stopClose();
@@ -314,22 +381,26 @@ mgu.run({
                     // in this same event, no timer/debounce in between
                     if (!ui.isVisible || ui.isVisible('MAIN')) clearCovered('focus');
                     else reopenAsk('focus but hidden');
-                } else if (on && pending) {
+                } else if (on && pending && !dismissalUsed) {
                     restartPending('focus');
                 }
             }));
         }
         if (ui.onClick) {
-            ui.onClick('BTN_REPLAY', guard('replay', () => { autoSplash = false; play('replay button'); }));
+            ui.onClick('BTN_REPLAY', guard('replay', () => {
+                autoSplash = false; wakeDone = false; seenPlay = false; dismissalUsed = false;
+                play('replay button');
+            }));
         }
         if (ctx.onTap) {
-            ctx.onTap(guard('tap', () => { if (settings.get('tapToClose') !== false) close(); }));
+            ctx.onTap(guard('tap', () => { if (settings.get('tapToClose') !== false) close('tap'); }));
         }
 
         let viewLogged = false;
         ctx.loop('MAIN', FPS, guard('render', () => {
-            if (!playStart) playStart = Date.now();
-            const t = covered ? pausedElapsed
+            if (!playStart && !wakeDone) playStart = Date.now();
+            const t = wakeDone && !playStart ? seconds()
+                : covered ? pausedElapsed
                 : Math.min(seconds(), (Date.now() - playStart) / 1000);
             const cv = ctx.canvas(W, H);
             // logical px below the page in the full layout: draw that far
@@ -365,11 +436,11 @@ mgu.run({
                             log.info('autostart: home widget shown, asking now');
                             if (auto.timer) { clearTimeout(auto.timer); auto.timer = null; }
                             auto.ask('widget shown');
-                        } else if (pending && autoSplash && why === 'shown' && !covered) {
+                        } else if (!wakeDone && !dismissalUsed && pending && autoSplash && why === 'shown' && !covered) {
                             log.info('autostart: home widget shown while pending, profile dismissed');
                             if (!ui.isVisible || ui.isVisible('MAIN')) restartPending('widget shown');
                             else { lastReopen = 0; reopenAsk('widget shown'); }
-                        } else if (covered && autoSplash && why === 'shown') {
+                        } else if (!wakeDone && covered && autoSplash && why === 'shown') {
                             // home reached = profile gone, even if the
                             // focus event never comes: replay/reopen now
                             log.info('autostart: home widget shown while covered, popup cleared');
@@ -428,7 +499,7 @@ mgu.run({
                 if (auto.timer.unref) auto.timer.unref();
             };
             auto.ask = guard('askOpen', (why) => {
-                if (!auto || auto.done) return;
+                if (!auto || auto.done || wakeDone) return;
                 if (settings.get('openAtStart') === false) { stopAuto('openAtStart off'); return; }
                 if (ui.isVisible && ui.isVisible('MAIN')) { stopAuto('MAIN visible'); return; }
                 if (parked && parked.moving()) { stopAuto('car moving, ' + parked.speed() + ' km/h'); return; }
