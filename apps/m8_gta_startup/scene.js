@@ -22,7 +22,7 @@ const alpha = (hex, a) => hex + ('0' + Math.round(clamp01(a) * 255).toString(16)
 let rgb = null;        // inflated RGB24 frames
 let rgba = null;       // reusable RGBA buffer for one frame
 let rgbaIndex = -1;
-let lastError = '';    // shown on screen (diag line) instead of hiding failures
+let lastError = '';    // shown on screen on failure instead of hiding it
 
 function frameRGBA(index) {
     if (!rgb) rgb = zlib.inflateSync(Buffer.from(frames().data, 'base64'));
@@ -41,13 +41,38 @@ function drawSceneInner(cv, W, H, t) {
     // dark backdrop with neon edge stripes (fills the sides of the wide screen)
     cv.gradientRect(0, 0, W, H, [[0, '#0a0f1e'], [0.55, '#101828'], [1, '#05070d']]);
 
-    // video frame, 16:9, fitted inside the canvas and centred
+    // Fill the whole canvas: the same frame cover-scaled behind (upscaling
+    // 256x144 to the full page is naturally soft) and darkened, then the
+    // frame itself contain-fitted at full height in the centre, so the
+    // opening photo is shown whole with no crop and no distortion, and
+    // the blurred margins fill the rest of the wide screen.
+    const index = Math.max(0, Math.min(frames().count - 1, Math.floor(t * frames().fps)));
+    const fadeIn = easeInOut(t / 0.35);
     const scale = Math.min(W / frames().width, H / frames().height);
     const vw = frames().width * scale, vh = frames().height * scale;
     const vx = (W - vw) / 2, vy = (H - vh) / 2;
-    const index = Math.max(0, Math.min(frames().count - 1, Math.floor(t * frames().fps)));
-    const fadeIn = easeInOut(t / 0.35);
     if (cv.drawPicture) {
+        const cover = Math.max(W / frames().width, H / frames().height);
+        const cw = frames().width * cover, ch = frames().height * cover;
+        if (cw > vw + 1 || ch > vh + 1) {
+            // only the margins the contain frame does not cover (cheaper)
+            const bx = (W - cw) / 2, by = (H - ch) / 2;
+            if (vx > 0) {
+                cv.drawPicture(frameRGBA(index), frames().width, frames().height,
+                    bx, by, cw, ch, fadeIn, [0, 0, vx, H]);
+                cv.drawPicture(frameRGBA(index), frames().width, frames().height,
+                    bx, by, cw, ch, fadeIn, [vx + vw, 0, W - vx - vw, H]);
+                cv.fillRect(0, 0, vx, H, alpha('#05070d', 0.45 * fadeIn));
+                cv.fillRect(vx + vw, 0, W - vx - vw, H, alpha('#05070d', 0.45 * fadeIn));
+            } else if (vy > 0) {
+                cv.drawPicture(frameRGBA(index), frames().width, frames().height,
+                    bx, by, cw, ch, fadeIn, [0, 0, W, vy]);
+                cv.drawPicture(frameRGBA(index), frames().width, frames().height,
+                    bx, by, cw, ch, fadeIn, [0, vy + vh, W, H - vy - vh]);
+                cv.fillRect(0, 0, W, vy, alpha('#05070d', 0.45 * fadeIn));
+                cv.fillRect(0, vy + vh, W, H - vy - vh, alpha('#05070d', 0.45 * fadeIn));
+            }
+        }
         cv.drawPicture(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh, fadeIn, null);
     } else if (cv.drawImage) {
         cv.drawImage(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh);
@@ -69,7 +94,7 @@ function drawSceneInner(cv, W, H, t) {
     if (titleIn > 0) {
         const size = H * 0.16;
         const ty = vy + vh - H * 0.10 + (1 - titleIn) * H * 0.04;
-        cv.fillRect(vx, ty - size * 0.72, vw, size * 1.05, alpha('#000000', 0.38 * titleIn));
+        cv.fillRect(0, ty - size * 0.72, W, size * 1.05, alpha('#000000', 0.38 * titleIn));
         cv.text('M8', W * 0.5, ty, size, alpha('#ffffff', titleIn),
             { align: 'center', font: 'bold', spacing: size * 0.06 });
     }
@@ -78,11 +103,6 @@ function drawSceneInner(cv, W, H, t) {
     const fade = easeInOut((t - (DURATION - 0.5)) / 0.5);
     if (fade > 0) cv.fillRect(0, 0, W, H, alpha('#000000', fade));
 
-    // diag line: if the picture ever fails again, a photo shows which frame
-    // and what error, instead of a plain black screen
-    const diag = 'v1.4.1 sw f' + index + (lastError ? ' ERR ' + lastError : '');
-    cv.text(diag, 10, H - 8, Math.max(14, H * 0.035), lastError ? '#ff5555' : '#8a93a6',
-        { align: 'left', font: 'label' });
 }
 
 let drawing = false; // re-entrancy guard: main + widget loops share this module

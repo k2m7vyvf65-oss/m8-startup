@@ -31,8 +31,9 @@ const { drawScene, DURATION } = require('./scene');
 // Canvas (display.present sends it straight to the HMI image, exactly like
 // the widget). The Recorder/GPU picture path stayed black on the car, and
 // app.json now defaults renderer=software (reset) so no GPU surface covers
-// the HMI image. 800x260 keeps the 1600x520 page aspect; the HMI scales it.
-const W = 800, H = 260;
+// the HMI image. The canvas is the HMI image component's full 1600x520:
+// a smaller canvas is shown unscaled in the middle (800x260 looked tiny).
+const W = 1600, H = 520;
 const FPS = 10;                   // software PNG path; time-based, frames skip
 const WIDGET_W = 768, WIDGET_H = 512; // startWidget size 384x256 at scale 2
 
@@ -70,13 +71,22 @@ mgu.run({
                 Promise.resolve(ui.close('MAIN')).catch((e) => log.warn('close: ' + e));
             }
         });
+        // clean full screen while playing: hide the HMI bar buttons
+        // (Replay / Settings), bring them back when the splash ends
+        const setBar = guard('setBar', (on) => {
+            if (!ui.visible) return;
+            ['BTN_REPLAY', 'BTN_SETTINGS'].forEach((b) => {
+                Promise.resolve(ui.visible(b, on)).catch(() => {});
+            });
+        });
         const play = guard('play', (why) => {
             playStart = Date.now();
             stopClose();
+            setBar(false);
             log.info('splash playing (' + why + '), ' + seconds() + ' s');
             closeTimer = setTimeout(guard('autoClose', () => {
                 if (settings.get('autoClose') !== false) close();
-                else playStart = 0;
+                else { playStart = 0; setBar(true); }
             }), seconds() * 1000 + 250);
             if (closeTimer.unref) closeTimer.unref();
         });
@@ -85,7 +95,7 @@ mgu.run({
             ui.onVisible(guard('onVisible', (name, on) => {
                 if (name !== 'MAIN') return;
                 if (on) play('screen shown');
-                else { stopClose(); playStart = 0; }
+                else { stopClose(); playStart = 0; setBar(true); }
             }));
         }
         if (ui.onClick) {
@@ -103,6 +113,11 @@ mgu.run({
             const cv = mainCanvas.clear('#12002b');
             // scene time is authored for DURATION; stretch it to the chosen length
             drawScene(cv, W, H, t * (DURATION / seconds()));
+            // posterize to 5 bits/channel: the bilinear upscale otherwise
+            // makes a ~1.3 MB PNG per frame; this halves encode+push cost
+            // with no visible loss on a photo/video splash
+            const d = cv.d;
+            for (let k = 0; k < d.length; k += 4) { d[k] &= 0xf8; d[k + 1] &= 0xf8; d[k + 2] &= 0xf8; }
             return ui.image('MAIN_GFX', cv);
         }));
 

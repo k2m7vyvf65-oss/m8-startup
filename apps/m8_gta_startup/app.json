@@ -9,6 +9,7 @@
   ],
   "screens": [
     {
+      "bar": false,
       "buttons": [
         [
           "BTN_REPLAY",
@@ -97,8 +98,8 @@
           "Standard"
         ]
       ],
-      "type": "choice",
-      "reset": 1
+      "reset": 1,
+      "type": "choice"
     },
     {
       "default": "software",
@@ -114,8 +115,8 @@
           "GPU (experimental)"
         ]
       ],
-      "type": "choice",
-      "reset": 1
+      "reset": 1,
+      "type": "choice"
     }
   ],
   "signals": {},
@@ -154,5 +155,5 @@
   },
   "title": "M8 Start Up Animation",
   "vendor": "custom",
-  "version": "1.4.1"
+  "version": "1.5.0"
 }
