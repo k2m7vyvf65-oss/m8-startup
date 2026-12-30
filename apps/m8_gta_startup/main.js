@@ -14,7 +14,7 @@
  *        state). If the HMI honours it, the splash plays full-screen and then
  *        closes itself back to the menu after ~9.3 s. The welcome/driver-
  *        profile screen can block openState for longer than the old ~1 minute
- *        of asks, so asks now continue for up to 5 minutes with backoff, and
+ *        of asks, so asks now continue for up to 10 minutes with backoff, and
  *        a home-screen widget "shown" event (home reached, profile gone)
  *        triggers an immediate ask. Asking stops for good as soon as MAIN
  *        shows, the user closes it, the setting is turned off, or the car
@@ -33,6 +33,15 @@
  *        polls focus/visibility every 300 ms, re-asks openState at once
  *        if MAIN was hidden, and treats a home-widget "shown" as the
  *        popup having cleared - whichever comes first replays it.
+ *        1.10.3: the same applies to a Check Control popup (broken front
+ *        sensor on this car): it can cover the splash after it briefly
+ *        was in front, and the focus-loss event can be missing, so the
+ *        pending poll also detects focus/renderer loss itself and pauses
+ *        instead of playing out unseen, the auto-close timer refuses to
+ *        close while not in front, and the pending window is 10 minutes
+ *        so there is time to dismiss the Check Control message - then
+ *        the splash pops from the start, once. Driving, a tap, leaving
+ *        after a visible play, or the window ending cancels it for good.
  *     2. a home-screen widget (app.json startWidget, like eDrive's): put the big
  *        tile on the home screen and the same animation plays in the tile every
  *        time the home screen shows, then rests on the final frame. A tap opens
@@ -116,12 +125,15 @@ mgu.run({
         // 1.9.2 QR log: no covered/focus event arrived at all - the splash
         // played its 10 s at wake (behind/before the profile screen) and
         // auto-closed unseen. So an autostart splash stays PENDING for up
-        // to 5 minutes: it cycles instead of closing, re-asks openState
+        // to PENDING_MS: it cycles instead of closing, re-asks openState
         // while it is not in front, and restarts at once on any sign the
-        // profile screen was dismissed (widget shown, focus, visibility,
-        // renderer back on screen). Tap, driving, or 5 minutes ends it.
+        // profile/Check Control popup was dismissed (widget shown, focus,
+        // visibility, renderer back on screen). Tap, driving, or the
+        // window ending ends it. 1.10.3: 10 minutes, enough to read and
+        // dismiss a Check Control message first.
         let pending = false;      // autostart splash not yet done being seen
-        let pendingSince = 0;     // wake timestamp the 5 minute window runs from
+        let pendingSince = 0;     // wake timestamp the pending window runs from
+        const PENDING_MS = 10 * 60 * 1000;
         let pendingPoll = null;
         // 1.10.1: exactly once per wake. The 1.9.3 pending logic treated
         // every later focus/visibility/home event (including the user
@@ -201,8 +213,16 @@ mgu.run({
             log.info('splash playing (' + why + '), ' + seconds() + ' s');
             closeTimer = setTimeout(guard('autoClose', () => {
                 if (autoSplash && isFront()) seenPlay = true;
-                if (pending && autoSplash && !covered && !seenPlay && !dismissalUsed &&
-                    Date.now() - pendingSince < 5 * 60 * 1000) {
+                if (pending && autoSplash && !covered && !isFront() &&
+                    Date.now() - pendingSince < PENDING_MS) {
+                    // 1.10.3: a popup (Check Control / welcome) covered the
+                    // splash and no focus-loss event arrived: do not close
+                    // unseen even if it was briefly in front (seenPlay).
+                    // Pause as covered; dismissal replays it from the start.
+                    seenPlay = false;
+                    enterCovered('auto-close while not in front');
+                } else if (pending && autoSplash && !covered && !seenPlay && !dismissalUsed &&
+                    Date.now() - pendingSince < PENDING_MS) {
                     // may have played unseen behind the profile screen:
                     // stay up and run it again instead of closing
                     replays++;
@@ -216,6 +236,29 @@ mgu.run({
             if (closeTimer.unref) closeTimer.unref();
         });
 
+        // A popup (welcome / Check Control) is over the splash: freeze it
+        // and cancel auto-close, or it plays out unseen behind it. Entered
+        // from the focus event, from the polls (focus/renderer loss with
+        // no event), or from the auto-close timer finding it not in front.
+        const enterCovered = guard('enterCovered', (why) => {
+            if (covered || wakeDone || !autoSplash) return;
+            covered = true;
+            if (!dismissalUsed) seenPlay = false; // not done being seen
+            coveredSince = Date.now();
+            pausedElapsed = playStart ?
+                Math.min(seconds(), (Date.now() - playStart) / 1000) : 0;
+            stopClose();
+            log.info('autostart: splash covered by popup (' + why + ') at ' +
+                pausedElapsed.toFixed(1) + ' s, paused until it clears');
+            const left = pendingSince ?
+                Math.max(1000, PENDING_MS - (Date.now() - pendingSince)) : PENDING_MS;
+            coverTimer = setTimeout(guard('coverTimeout', () => {
+                log.warn('autostart: popup still covering at pending window end, closing splash');
+                close();
+            }), left);
+            if (coverTimer.unref) coverTimer.unref();
+            startCoverWatch();
+        });
         // The popup cleared (focus event, poll, or home widget): replay at
         // once. Guarded by `covered` flipping first, so racing triggers
         // can never double-play.
@@ -227,8 +270,8 @@ mgu.run({
             if (!dismissalUsed && !wakeDone) {
                 dismissalUsed = true;
                 seenPlay = true;
-                pending = false;
-                if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
+                // pending stays true until finishWake: a Check Control
+                // popup can still arrive during this play
                 replays++;
                 log.info('autostart: popup cleared (' + why + ', covered ' + held +
                     ' s), replaying splash from start (' + replays + ')');
@@ -270,7 +313,8 @@ mgu.run({
                 }
                 const vis = !ui.isVisible || ui.isVisible('MAIN');
                 const foc = !ui.hasFocus || ui.hasFocus('MAIN');
-                if (vis && foc) clearCovered('poll');
+                const gpu = ctx.display && ctx.display.gpu;
+                if (vis && foc && !(gpu && gpu.onScreen === false)) clearCovered('poll');
                 else if (!vis) reopenAsk('poll');
             }), 300);
             if (coverPoll.unref) coverPoll.unref();
@@ -286,8 +330,6 @@ mgu.run({
             lastRestart = now;
             dismissalUsed = true;
             seenPlay = true;
-            pending = false;
-            if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
             replays++;
             log.info('autostart: ' + why + ' while pending, restarting splash now once (' + replays + ')');
             play('pending restart: ' + why);
@@ -295,7 +337,7 @@ mgu.run({
         const startPendingWatch = guard('startPendingWatch', () => {
             if (pendingPoll) return;
             pendingPoll = setInterval(guard('pendingPoll', () => {
-                if (wakeDone || dismissalUsed) {
+                if (wakeDone) {
                     if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
                     return;
                 }
@@ -308,16 +350,25 @@ mgu.run({
                     log.info('autostart: car moving while pending, closing splash');
                     close(); return;
                 }
-                if (Date.now() - pendingSince >= 5 * 60 * 1000) {
-                    log.warn('autostart: pending window over (5 min), closing splash');
+                if (Date.now() - pendingSince >= PENDING_MS &&
+                    !(dismissalUsed && isFront())) {
+                    log.warn('autostart: pending window over (10 min), closing splash');
                     close(); return;
                 }
                 const gpu = ctx.display && ctx.display.gpu;
                 const front = gpu ? gpu.onScreen : null;
-                if (front === true && lastFront === false) restartPending('renderer back on screen');
-                if (front !== null && front !== undefined) lastFront = front;
                 const vis = !ui.isVisible || ui.isVisible('MAIN');
-                if (!vis || front === false) reopenAsk('pending poll');
+                const foc = !ui.hasFocus || ui.hasFocus('MAIN');
+                // 1.10.3: Check Control can cover the splash with no
+                // focus-loss event: visible but unfocused / renderer off
+                // screen while playing = covered, pause instead of
+                // playing out unseen behind the message.
+                if (vis && playStart && !covered && (!foc || front === false)) {
+                    enterCovered(!foc ? 'poll: focus lost' : 'poll: renderer off screen');
+                }
+                if (front === true && lastFront === false && !covered) restartPending('renderer back on screen');
+                if (front !== null && front !== undefined) lastFront = front;
+                if (!vis) reopenAsk('pending poll');
             }), 300);
             if (pendingPoll.unref) pendingPoll.unref();
         });
@@ -371,21 +422,7 @@ mgu.run({
             ui.onFocus(guard('onFocus', (name, on) => {
                 if (name !== 'MAIN' || !autoSplash || !playStart || wakeDone) return;
                 if (!on && !covered) {
-                    // profile/welcome popup over the splash: freeze it and
-                    // cancel auto-close, or it plays out unseen behind it
-                    covered = true;
-                    seenPlay = false; // covered before it was done being seen
-                    coveredSince = Date.now();
-                    pausedElapsed = Math.min(seconds(), (Date.now() - playStart) / 1000);
-                    stopClose();
-                    log.info('autostart: splash covered by popup at ' +
-                        pausedElapsed.toFixed(1) + ' s, paused until it clears');
-                    coverTimer = setTimeout(guard('coverTimeout', () => {
-                        log.warn('autostart: popup still covering after 5 min, closing splash');
-                        close();
-                    }), 5 * 60 * 1000);
-                    if (coverTimer.unref) coverTimer.unref();
-                    startCoverWatch();
+                    enterCovered('focus lost');
                 } else if (on && covered) {
                     // focus back = profile dismissed: replay right now,
                     // in this same event, no timer/debounce in between
@@ -479,20 +516,20 @@ mgu.run({
             // The HMI may still be waking, and on this car the welcome/driver-
             // profile screen blocks openState until the driver dismisses it,
             // which can take well over the old ~1 minute of asks (24 x 2.5 s).
-            // So keep asking for up to 5 minutes: every 2.5 s for the first
+            // So keep asking for up to 10 minutes: every 2.5 s for the first
             // minute, then 5 s, then 10 s (about 60 light asks in total, no
             // busy loop). The kit exposes no global HMI/profile state to apps
             // (only our own states' visibility/focus and the home widget's
             // shown/hidden), so the widget trigger above plus this longer
             // window is the supported approximation. Asking stops for good
             // when MAIN shows, the user closes the splash, openAtStart is
-            // turned off, the car starts moving, or the 5 minutes run out.
+            // turned off, the car starts moving, or the 10 minutes run out.
             // If it never shows, the home-screen widget still plays it.
             let parked = null;
             try { parked = require('./kit/parked').watch(ctx, log); }
             catch (e) { try { parked = require('../../kit/runtime/parked').watch(ctx, log); } catch (e2) { /* no speed: asks rely on the time window */ } }
             parkedRef = parked;
-            const WINDOW_MS = 5 * 60 * 1000;
+            const WINDOW_MS = PENDING_MS;
             auto = { t0: Date.now(), tries: 0, timer: null, done: false,
                      inFlight: false, lastAsk: 0, widgetAsks: 0, ask: null };
             const delayFor = (elapsedMs) =>
@@ -501,9 +538,9 @@ mgu.run({
                 if (!auto || auto.done) return;
                 const elapsed = Date.now() - auto.t0;
                 if (elapsed >= WINDOW_MS) {
-                    log.warn('autostart: MAIN never showed in 5 min (' + auto.tries +
+                    log.warn('autostart: MAIN never showed in 10 min (' + auto.tries +
                         ' asks; HMI/profile screen ignored openState?)');
-                    stopAuto('5 min window over');
+                    stopAuto('10 min window over');
                     return;
                 }
                 auto.timer = setTimeout(() => { auto.timer = null; auto.ask('timer'); },
@@ -530,7 +567,7 @@ mgu.run({
                     .then(() => { if (auto) auto.inFlight = false; });
                 schedule();
             });
-            log.info('autostart: asking for up to 5 min (2.5 s, then 5 s, then 10 s apart)');
+            log.info('autostart: asking for up to 10 min (2.5 s, then 5 s, then 10 s apart)');
             auto.timer = setTimeout(() => { auto.timer = null; auto.ask('first'); }, 800);
             if (auto.timer.unref) auto.timer.unref();
         }
