@@ -2,7 +2,7 @@
 /**
  * scene.js - M8 startup splash: GTA-style photo, zoom into her eye, drift
  * video revealed from the pupil, then the owner's M8 drift clip.
- * Frames live in frames.js (256x144, 10 fps, 65 frames, RGB24 posterized,
+ * Frames live in frames.js (512x182 wide cover, 10 fps, 65 frames, RGB24 posterized,
  * zlib+base64) and are inflated once, lazily.
  * drawScene(cv, W, H, t): t = seconds into the animation (0..DURATION).
  * cv is a software kit Canvas (canvas.js drawPicture), the same path the
@@ -64,76 +64,31 @@ function drawSceneInner(cv, W, H, t) {
     // dark backdrop with neon edge stripes (fills the sides of the wide screen)
     cv.gradientRect(0, 0, W, H, [[0, '#0a0f1e'], [0.55, '#101828'], [1, '#05070d']]);
 
-    // Fill the whole canvas: the same frame cover-scaled behind (upscaling
-    // 256x144 to the full page is naturally soft) and darkened, then the
-    // frame itself contain-fitted at full height in the centre, so the
-    // opening photo is shown whole with no crop and no distortion, and
-    // the blurred margins fill the rest of the wide screen.
+    // Edge to edge, no margins: one cover-scaled frame fills the whole
+    // canvas (frames are authored at the page aspect, so on the main
+    // screen nothing is cropped; the widget cover-crops top/bottom).
     const index = Math.max(0, Math.min(frames().count - 1, Math.floor(t * frames().fps)));
     const fadeIn = easeInOut(t / 0.35);
-    const scale = Math.min(W / frames().width, H / frames().height);
-    const vw = frames().width * scale, vh = frames().height * scale;
-    const vx = (W - vw) / 2, vy = (H - vh) / 2;
+    const cover = Math.max(W / frames().width, H / frames().height);
+    const cw = frames().width * cover, ch = frames().height * cover;
+    const bx = (W - cw) / 2, by = (H - ch) / 2;
     if (cv.picture && makePicture) {
-        // Recorder (full-screen GPU layout, or software playback of it):
-        // cover frame behind for the margins, contain frame whole in front
-        const cover = Math.max(W / frames().width, H / frames().height);
-        const cw = frames().width * cover, ch = frames().height * cover;
-        const bx = (W - cw) / 2, by = (H - ch) / 2;
         if (cv.alpha) cv.alpha(fadeIn);
-        if (cw > vw + 1 || ch > vh + 1) cv.picture(framePicture(index), bx, by, cw, ch);
-        cv.picture(framePicture(index), vx, vy, vw, vh);
+        cv.picture(framePicture(index), bx, by, cw, ch);
         if (cv.alpha) cv.alpha(1);
-        if (vx > 0) {
-            cv.fillRect(0, 0, vx, H, alpha('#05070d', 0.45 * fadeIn));
-            cv.fillRect(vx + vw, 0, W - vx - vw, H, alpha('#05070d', 0.45 * fadeIn));
-        } else if (vy > 0) {
-            cv.fillRect(0, 0, W, vy, alpha('#05070d', 0.45 * fadeIn));
-            cv.fillRect(0, vy + vh, W, H - vy - vh, alpha('#05070d', 0.45 * fadeIn));
-        }
     } else if (cv.drawPicture) {
-        const cover = Math.max(W / frames().width, H / frames().height);
-        const cw = frames().width * cover, ch = frames().height * cover;
-        if (cw > vw + 1 || ch > vh + 1) {
-            // only the margins the contain frame does not cover (cheaper)
-            const bx = (W - cw) / 2, by = (H - ch) / 2;
-            if (vx > 0) {
-                cv.drawPicture(frameRGBA(index), frames().width, frames().height,
-                    bx, by, cw, ch, fadeIn, [0, 0, vx, H]);
-                cv.drawPicture(frameRGBA(index), frames().width, frames().height,
-                    bx, by, cw, ch, fadeIn, [vx + vw, 0, W - vx - vw, H]);
-                cv.fillRect(0, 0, vx, H, alpha('#05070d', 0.45 * fadeIn));
-                cv.fillRect(vx + vw, 0, W - vx - vw, H, alpha('#05070d', 0.45 * fadeIn));
-            } else if (vy > 0) {
-                cv.drawPicture(frameRGBA(index), frames().width, frames().height,
-                    bx, by, cw, ch, fadeIn, [0, 0, W, vy]);
-                cv.drawPicture(frameRGBA(index), frames().width, frames().height,
-                    bx, by, cw, ch, fadeIn, [0, vy + vh, W, H - vy - vh]);
-                cv.fillRect(0, 0, W, vy, alpha('#05070d', 0.45 * fadeIn));
-                cv.fillRect(0, vy + vh, W, H - vy - vh, alpha('#05070d', 0.45 * fadeIn));
-            }
-        }
-        cv.drawPicture(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh, fadeIn, null);
+        cv.drawPicture(frameRGBA(index), frames().width, frames().height, bx, by, cw, ch, fadeIn, null);
     } else if (cv.drawImage) {
-        cv.drawImage(frameRGBA(index), frames().width, frames().height, vx, vy, vw, vh);
+        cv.drawImage(frameRGBA(index), frames().width, frames().height, bx, by, cw, ch);
     } else {
-        throw new Error('no drawPicture on canvas');
+        throw new Error('no picture path on canvas');
     }
-
-    // M tricolour stripes on the side bars (wide screen) or top/bottom (widget)
-    const stripeW = Math.max(4, W * 0.006);
-    ['#5bb8e6', '#1c3f94', '#e22739'].forEach((c, i) => {
-        if (vx > stripeW * 4) {
-            cv.fillRect(vx - stripeW * (4 - i), vy, stripeW, vh, alpha(c, 0.9 * fadeIn));
-            cv.fillRect(vx + vw + stripeW * (i + 1), vy, stripeW, vh, alpha(c, 0.9 * fadeIn));
-        }
-    });
 
     // title rises over the last second
     const titleIn = easeInOut((t - 5.4) / 0.7);
     if (titleIn > 0) {
         const size = H * 0.16;
-        const ty = vy + vh - H * 0.10 + (1 - titleIn) * H * 0.04;
+        const ty = H - H * 0.10 + (1 - titleIn) * H * 0.04;
         cv.fillRect(0, ty - size * 0.72, W, size * 1.05, alpha('#000000', 0.38 * titleIn));
         cv.text('M8', W * 0.5, ty, size, alpha('#ffffff', titleIn),
             { align: 'center', font: 'bold', spacing: size * 0.06 });

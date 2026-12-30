@@ -137,23 +137,27 @@ mgu.run({
         }
 
         /* ---------- autostart: ask the HMI to bring the splash up ---------- */
-        const atBoot = ctx.app && String(ctx.app.startReason) === 'AUTOSTART';
-        log.info('started, reason ' + (ctx.app && ctx.app.startReason));
-        if (atBoot && settings.get('openAtStart') !== false) {
-            // give the HMI a moment to finish waking, then ask a few times;
-            // if it never shows, the widget still plays on the home screen
+        const reason = String(ctx.app && ctx.app.startReason);
+        log.info('started, reason ' + reason + ', openAtStart=' + settings.get('openAtStart'));
+        if (reason === 'AUTOSTART' && settings.get('openAtStart') !== false) {
+            // The HMI may still be waking (or may ignore openState from an
+            // autostart app - no official kit app opens itself at boot), so
+            // ask repeatedly for a minute; stop as soon as MAIN shows.
+            // If it never shows, the home-screen widget still plays it.
             let tries = 0;
             const ask = guard('askOpen', () => {
                 tries++;
-                if (ui.isVisible && ui.isVisible('MAIN')) return;
+                if (ui.isVisible && ui.isVisible('MAIN')) { log.info('autostart: MAIN visible after ' + tries + ' asks'); return; }
                 log.info('autostart: asking HMI to open MAIN (try ' + tries + ')');
-                Promise.resolve(ui.open('MAIN')).catch((e) => log.warn('open MAIN: ' + e));
-                if (tries < 4) {
+                Promise.resolve(ui.open('MAIN'))
+                    .then(() => log.info('autostart: open MAIN accepted (try ' + tries + ')'))
+                    .catch((e) => log.warn('open MAIN: ' + e));
+                if (tries < 24) {
                     const tm = setTimeout(ask, 2500);
                     if (tm.unref) tm.unref();
-                }
+                } else log.warn('autostart: MAIN never showed after 24 asks (HMI ignored openState?)');
             });
-            const first = setTimeout(ask, 1500);
+            const first = setTimeout(ask, 800);
             if (first.unref) first.unref();
         }
     },
