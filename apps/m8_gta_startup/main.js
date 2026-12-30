@@ -134,6 +134,7 @@ mgu.run({
         // while covered/not-yet-seen it stays pending, and the first
         // dismissal sign restarts it once, immediately, as the one play.
         let wakeDone = false;     // autostart splash finished for this wake
+        let resting = false;      // play ended with autoClose off: hold trophy frame
         let seenPlay = false;     // current play is (or was) actually in front
         let dismissalUsed = false; // the one welcome-dismissal restart was used
         let lastFront = null;     // renderer onScreen last poll
@@ -177,7 +178,7 @@ mgu.run({
             if (pendingPoll) { clearInterval(pendingPoll); pendingPoll = null; }
             pending = false;
             covered = false; autoSplash = false;
-            playStart = 0;
+            playStart = 0; resting = false;
             if (ui.isVisible && ui.isVisible('MAIN')) {
                 // rhmi.closeState: back to whatever was in front (the menu)
                 Promise.resolve(ui.close('MAIN')).catch((e) => log.warn('close: ' + e));
@@ -192,6 +193,7 @@ mgu.run({
             if (autoSplash && why === 'screen shown' && playStart &&
                 (seenPlay || dismissalUsed)) return;
             playStart = Date.now();
+            resting = false;
             covered = false;
             if (autoSplash && isFront()) seenPlay = true;
             stopCoverWatch();
@@ -209,7 +211,7 @@ mgu.run({
                     Promise.resolve(ui.open('MAIN')).catch((e) => log.warn('cycle open: ' + e));
                     play('pending cycle');
                 } else if (settings.get('autoClose') !== false) close('play finished');
-                else { if (autoSplash) finishWake('play finished'); playStart = 0; }
+                else { if (autoSplash) finishWake('play finished'); playStart = 0; resting = true; }
             }), seconds() * 1000 + 250);
             if (closeTimer.unref) closeTimer.unref();
         });
@@ -237,7 +239,7 @@ mgu.run({
                 stopClose();
                 closeTimer = setTimeout(guard('autoClose', () => {
                     if (settings.get('autoClose') !== false) close('resumed play finished');
-                    else { if (autoSplash) finishWake('resumed play finished'); playStart = 0; }
+                    else { if (autoSplash) finishWake('resumed play finished'); playStart = 0; resting = true; }
                 }), Math.max(250, (seconds() - pausedElapsed) * 1000 + 250));
                 if (closeTimer.unref) closeTimer.unref();
                 log.info('autostart: popup cleared (' + why + ', covered ' + held + ' s), resuming splash');
@@ -325,10 +327,18 @@ mgu.run({
                 if (name !== 'MAIN') return;
                 if (on) {
                     if (wakeDone) {
-                        // MAIN resurfaced after the one wake play (radio,
-                        // focus, visibility): do not play again this wake.
-                        playStart = 0;
-                        log.info('autostart: MAIN visible after wake splash done, not replaying');
+                        // 1.10.2: wakeDone only latches the AUTOSTART splash.
+                        // Its asks/timers are already cancelled, so MAIN
+                        // becoming visible now is the user opening the
+                        // tile/widget by hand: play from the start, every
+                        // time. (1.10.1 returned here with playStart=0 and
+                        // the render loop drew the faded-to-black end
+                        // frame - the black second play.)
+                        wakeDone = false; autoSplash = false;
+                        seenPlay = false; dismissalUsed = false;
+                        pending = false; covered = false;
+                        log.info('manual reopen after wake splash, playing from start');
+                        play('manual reopen');
                         return;
                     }
                     if (auto && !auto.done) {
@@ -337,13 +347,13 @@ mgu.run({
                     }
                     stopAuto('MAIN visible'); play('screen shown');
                 } else if (wakeDone) {
-                    stopClose(); stopCoverWatch(); covered = false; autoSplash = false; playStart = 0;
+                    stopClose(); stopCoverWatch(); covered = false; autoSplash = false; playStart = 0; resting = false;
                 } else if (autoSplash && (seenPlay || dismissalUsed)) {
                     // The user left a splash that was actually in front
                     // (e.g. to the radio), or the one dismissal play ended:
                     // that is the end for this wake, never reopen it.
                     finishWake('MAIN hidden after visible play');
-                    stopClose(); stopCoverWatch(); covered = false; autoSplash = false; playStart = 0;
+                    stopClose(); stopCoverWatch(); covered = false; autoSplash = false; playStart = 0; resting = false;
                 } else if (autoSplash && (covered || pending)) {
                     // profile dismissed and HMI fell back to the apps
                     // screen, hiding MAIN: keep the pending splash and
@@ -354,7 +364,7 @@ mgu.run({
                     stopClose();
                     startCoverWatch();
                     reopenAsk('hidden');
-                } else { stopClose(); stopCoverWatch(); covered = false; autoSplash = false; playStart = 0; }
+                } else { stopClose(); stopCoverWatch(); covered = false; autoSplash = false; playStart = 0; resting = false; }
             }));
         }
         if (ui.onFocus) {
@@ -398,8 +408,10 @@ mgu.run({
 
         let viewLogged = false;
         ctx.loop('MAIN', FPS, guard('render', () => {
-            if (!playStart && !wakeDone) playStart = Date.now();
-            const t = wakeDone && !playStart ? seconds()
+            if (!playStart && !resting) playStart = Date.now();
+            // resting (autoClose off) holds the trophy frame, before the
+            // end fade-to-black - never a black screen
+            const t = resting ? seconds() * (DURATION - 0.45) / DURATION
                 : covered ? pausedElapsed
                 : Math.min(seconds(), (Date.now() - playStart) / 1000);
             const cv = ctx.canvas(W, H);
