@@ -12,7 +12,13 @@
  *     1. on an AUTOSTART start it asks the HMI to open its MAIN state
  *        (ui.open = rhmi.openState, the same call Doom uses to open its GAME
  *        state). If the HMI honours it, the splash plays full-screen and then
- *        closes itself back to the menu after ~9.3 s.
+ *        closes itself back to the menu after ~9.3 s. The welcome/driver-
+ *        profile screen can block openState for longer than the old ~1 minute
+ *        of asks, so asks now continue for up to 5 minutes with backoff, and
+ *        a home-screen widget "shown" event (home reached, profile gone)
+ *        triggers an immediate ask. Asking stops for good as soon as MAIN
+ *        shows, the user closes it, the setting is turned off, or the car
+ *        starts moving (kit parked check, optional speed signal).
  *     2. a home-screen widget (app.json startWidget, like eDrive's): put the big
  *        tile on the home screen and the same animation plays in the tile every
  *        time the home screen shows, then rests on the final frame. A tap opens
@@ -63,11 +69,20 @@ mgu.run({
 
         /* ---------- full-screen splash ---------- */
         let playStart = 0;        // ms timestamp of the current play, 0 = not playing
+        let auto = null;          // autostart ask state, see bottom of start()
+        const stopAuto = (why) => {
+            if (!auto || auto.done) return;
+            auto.done = true;
+            if (auto.timer) { clearTimeout(auto.timer); auto.timer = null; }
+            log.info('autostart: asking stopped (' + why + ') after ' + auto.tries +
+                ' asks, ' + Math.round((Date.now() - auto.t0) / 1000) + ' s');
+        };
         let closeTimer = null;
         const stopClose = guard('stopClose', () => {
             if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
         });
         const close = guard('close', () => {
+            stopAuto('splash closed');
             stopClose();
             playStart = 0;
             if (ui.isVisible && ui.isVisible('MAIN')) {
@@ -91,7 +106,7 @@ mgu.run({
         if (ui.onVisible) {
             ui.onVisible(guard('onVisible', (name, on) => {
                 if (name !== 'MAIN') return;
-                if (on) play('screen shown');
+                if (on) { stopAuto('MAIN visible'); play('screen shown'); }
                 else { stopClose(); playStart = 0; }
             }));
         }
@@ -123,7 +138,19 @@ mgu.run({
         if (ctx.widget) {
             if (ctx.widget.onChange) {
                 ctx.widget.onChange(guard('widgetChange', (why) => {
-                    if (why === 'shown' || why === 'placed' || why === 'ready') widgetStart = Date.now();
+                    if (why === 'shown' || why === 'placed' || why === 'ready') {
+                        widgetStart = Date.now();
+                        // home screen reached: the welcome/profile screen is
+                        // gone, so ask right away instead of waiting out the
+                        // backoff (debounced, and only a few such triggers)
+                        if (auto && !auto.done && why === 'shown' && auto.widgetAsks < 3 &&
+                            Date.now() - auto.lastAsk > 1500) {
+                            auto.widgetAsks++;
+                            log.info('autostart: home widget shown, asking now');
+                            if (auto.timer) { clearTimeout(auto.timer); auto.timer = null; }
+                            auto.ask('widget shown');
+                        }
+                    }
                 }));
             }
             ctx.widget.loop(8, guard('widgetDraw', () => {
@@ -140,25 +167,62 @@ mgu.run({
         const reason = String(ctx.app && ctx.app.startReason);
         log.info('started, reason ' + reason + ', openAtStart=' + settings.get('openAtStart'));
         if (reason === 'AUTOSTART' && settings.get('openAtStart') !== false) {
-            // The HMI may still be waking (or may ignore openState from an
-            // autostart app - no official kit app opens itself at boot), so
-            // ask repeatedly for a minute; stop as soon as MAIN shows.
+            // The HMI may still be waking, and on this car the welcome/driver-
+            // profile screen blocks openState until the driver dismisses it,
+            // which can take well over the old ~1 minute of asks (24 x 2.5 s).
+            // So keep asking for up to 5 minutes: every 2.5 s for the first
+            // minute, then 5 s, then 10 s (about 60 light asks in total, no
+            // busy loop). The kit exposes no global HMI/profile state to apps
+            // (only our own states' visibility/focus and the home widget's
+            // shown/hidden), so the widget trigger above plus this longer
+            // window is the supported approximation. Asking stops for good
+            // when MAIN shows, the user closes the splash, openAtStart is
+            // turned off, the car starts moving, or the 5 minutes run out.
             // If it never shows, the home-screen widget still plays it.
-            let tries = 0;
-            const ask = guard('askOpen', () => {
-                tries++;
-                if (ui.isVisible && ui.isVisible('MAIN')) { log.info('autostart: MAIN visible after ' + tries + ' asks'); return; }
-                log.info('autostart: asking HMI to open MAIN (try ' + tries + ')');
+            let parked = null;
+            try { parked = require('./kit/parked').watch(ctx, log); }
+            catch (e) { try { parked = require('../../kit/runtime/parked').watch(ctx, log); } catch (e2) { /* no speed: asks rely on the time window */ } }
+            const WINDOW_MS = 5 * 60 * 1000;
+            auto = { t0: Date.now(), tries: 0, timer: null, done: false,
+                     inFlight: false, lastAsk: 0, widgetAsks: 0, ask: null };
+            const delayFor = (elapsedMs) =>
+                elapsedMs < 60 * 1000 ? 2500 : elapsedMs < 180 * 1000 ? 5000 : 10000;
+            const schedule = () => {
+                if (!auto || auto.done) return;
+                const elapsed = Date.now() - auto.t0;
+                if (elapsed >= WINDOW_MS) {
+                    log.warn('autostart: MAIN never showed in 5 min (' + auto.tries +
+                        ' asks; HMI/profile screen ignored openState?)');
+                    stopAuto('5 min window over');
+                    return;
+                }
+                auto.timer = setTimeout(() => { auto.timer = null; auto.ask('timer'); },
+                    Math.min(delayFor(elapsed), WINDOW_MS - elapsed));
+                if (auto.timer.unref) auto.timer.unref();
+            };
+            auto.ask = guard('askOpen', (why) => {
+                if (!auto || auto.done) return;
+                if (settings.get('openAtStart') === false) { stopAuto('openAtStart off'); return; }
+                if (ui.isVisible && ui.isVisible('MAIN')) { stopAuto('MAIN visible'); return; }
+                if (parked && parked.moving()) { stopAuto('car moving, ' + parked.speed() + ' km/h'); return; }
+                if (Date.now() - auto.t0 >= WINDOW_MS) { schedule(); return; }
+                if (auto.inFlight) { schedule(); return; } // previous open still unanswered
+                auto.tries++;
+                auto.lastAsk = Date.now();
+                auto.inFlight = true;
+                const n = auto.tries;
+                log.info('autostart: asking HMI to open MAIN (try ' + n + ', ' +
+                    Math.round((Date.now() - auto.t0) / 1000) + ' s, ' + why + ')');
                 Promise.resolve(ui.open('MAIN'))
-                    .then(() => log.info('autostart: open MAIN accepted (try ' + tries + ')'))
-                    .catch((e) => log.warn('open MAIN: ' + e));
-                if (tries < 24) {
-                    const tm = setTimeout(ask, 2500);
-                    if (tm.unref) tm.unref();
-                } else log.warn('autostart: MAIN never showed after 24 asks (HMI ignored openState?)');
+                    .then(() => log.info('autostart: open MAIN call returned (try ' + n +
+                        ', visible=' + !!(ui.isVisible && ui.isVisible('MAIN')) + ')'))
+                    .catch((e) => log.warn('open MAIN: ' + e))
+                    .then(() => { if (auto) auto.inFlight = false; });
+                schedule();
             });
-            const first = setTimeout(ask, 800);
-            if (first.unref) first.unref();
+            log.info('autostart: asking for up to 5 min (2.5 s, then 5 s, then 10 s apart)');
+            auto.timer = setTimeout(() => { auto.timer = null; auto.ask('first'); }, 800);
+            if (auto.timer.unref) auto.timer.unref();
         }
     },
 });
