@@ -18,7 +18,13 @@
  *        a home-screen widget "shown" event (home reached, profile gone)
  *        triggers an immediate ask. Asking stops for good as soon as MAIN
  *        shows, the user closes it, the setting is turned off, or the car
- *        starts moving (kit parked check, optional speed signal).
+ *        starts moving (kit parked check, optional speed signal). On this
+ *        car MAIN can show UNDER the welcome/profile popup (QR log
+ *        2026-12-30: try 1 opened MAIN, then "covered by an HMI popup", and
+ *        the splash played out hidden and auto-closed). So an autostart
+ *        splash covered by a popup pauses (no auto-close while covered)
+ *        and replays from the start when focus returns - the profile
+ *        screen being dismissed - up to a few times.
  *     2. a home-screen widget (app.json startWidget, like eDrive's): put the big
  *        tile on the home screen and the same animation plays in the tile every
  *        time the home screen shows, then rests on the final frame. A tap opens
@@ -70,6 +76,11 @@ mgu.run({
         /* ---------- full-screen splash ---------- */
         let playStart = 0;        // ms timestamp of the current play, 0 = not playing
         let auto = null;          // autostart ask state, see bottom of start()
+        let autoSplash = false;   // current splash came from autostart (survives stopAuto)
+        let covered = false;      // autostart splash paused under an HMI popup (profile screen)
+        let pausedElapsed = 0;    // seconds into the splash when it was covered
+        let coverTimer = null;    // gives up if the popup never clears
+        let replays = 0;          // popup replays this start, capped
         const stopAuto = (why) => {
             if (!auto || auto.done) return;
             auto.done = true;
@@ -84,6 +95,8 @@ mgu.run({
         const close = guard('close', () => {
             stopAuto('splash closed');
             stopClose();
+            if (coverTimer) { clearTimeout(coverTimer); coverTimer = null; }
+            covered = false; autoSplash = false;
             playStart = 0;
             if (ui.isVisible && ui.isVisible('MAIN')) {
                 // rhmi.closeState: back to whatever was in front (the menu)
@@ -94,6 +107,8 @@ mgu.run({
         // HMI buttons stay under the surface); Settings is the header tab
         const play = guard('play', (why) => {
             playStart = Date.now();
+            covered = false;
+            if (coverTimer) { clearTimeout(coverTimer); coverTimer = null; }
             stopClose();
             log.info('splash playing (' + why + '), ' + seconds() + ' s');
             closeTimer = setTimeout(guard('autoClose', () => {
@@ -106,12 +121,51 @@ mgu.run({
         if (ui.onVisible) {
             ui.onVisible(guard('onVisible', (name, on) => {
                 if (name !== 'MAIN') return;
-                if (on) { stopAuto('MAIN visible'); play('screen shown'); }
-                else { stopClose(); playStart = 0; }
+                if (on) {
+                    if (auto && !auto.done) autoSplash = true;
+                    stopAuto('MAIN visible'); play('screen shown');
+                } else { stopClose(); covered = false; autoSplash = false; playStart = 0; }
+            }));
+        }
+        if (ui.onFocus) {
+            ui.onFocus(guard('onFocus', (name, on) => {
+                if (name !== 'MAIN' || !autoSplash || !playStart) return;
+                if (!on && !covered) {
+                    // profile/welcome popup over the splash: freeze it and
+                    // cancel auto-close, or it plays out unseen behind it
+                    covered = true;
+                    pausedElapsed = Math.min(seconds(), (Date.now() - playStart) / 1000);
+                    stopClose();
+                    log.info('autostart: splash covered by popup at ' +
+                        pausedElapsed.toFixed(1) + ' s, paused until it clears');
+                    coverTimer = setTimeout(guard('coverTimeout', () => {
+                        log.warn('autostart: popup still covering after 5 min, closing splash');
+                        close();
+                    }), 5 * 60 * 1000);
+                    if (coverTimer.unref) coverTimer.unref();
+                } else if (on && covered) {
+                    covered = false;
+                    if (coverTimer) { clearTimeout(coverTimer); coverTimer = null; }
+                    if (replays < 5) {
+                        replays++;
+                        log.info('autostart: popup cleared, replaying splash from start (' + replays + ')');
+                        play('popup cleared');
+                    } else {
+                        // resume where it froze instead of restarting forever
+                        playStart = Date.now() - pausedElapsed * 1000;
+                        stopClose();
+                        closeTimer = setTimeout(guard('autoClose', () => {
+                            if (settings.get('autoClose') !== false) close();
+                            else { playStart = 0; }
+                        }), Math.max(250, (seconds() - pausedElapsed) * 1000 + 250));
+                        if (closeTimer.unref) closeTimer.unref();
+                        log.info('autostart: popup cleared, resuming splash');
+                    }
+                }
             }));
         }
         if (ui.onClick) {
-            ui.onClick('BTN_REPLAY', guard('replay', () => play('replay button')));
+            ui.onClick('BTN_REPLAY', guard('replay', () => { autoSplash = false; play('replay button'); }));
         }
         if (ctx.onTap) {
             ctx.onTap(guard('tap', () => { if (settings.get('tapToClose') !== false) close(); }));
@@ -119,7 +173,8 @@ mgu.run({
 
         ctx.loop('MAIN', FPS, guard('render', () => {
             if (!playStart) playStart = Date.now();
-            const t = Math.min(seconds(), (Date.now() - playStart) / 1000);
+            const t = covered ? pausedElapsed
+                : Math.min(seconds(), (Date.now() - playStart) / 1000);
             const cv = ctx.canvas(W, H);
             // logical px below the page in the full layout: draw that far
             // down so the animation fills to the bottom of the screen
