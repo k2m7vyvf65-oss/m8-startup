@@ -1,11 +1,12 @@
 {
   "autostart": true,
-  "description": "A 9.3 second startup splash for the BMW M8 Gran Coupe, edge to edge with no margins: whole GTA-style photo (woman, car, logo, no crop) on a Vice City panorama backdrop filling the sides, smooth zoom into her eye, the owner's M8 drift video revealed from the pupil, and at the end of the drift the championship trophy alone emerges from the car and grows on a clean black background (no hands, no seat, no car interior). Full-screen layout through the Store renderer (no bottom bar), software fallback if the renderer is unavailable. Starts with the car (autostart) and asks the HMI to open it on wake and stays pending for up to 5 minutes (the welcome/driver-profile screen can hide the first play, so it cycles and restarts at once when the profile is dismissed; tap, driving, or 5 minutes ends it), plays in the big home-screen widget, or from its tile, then closes back to the menu. Reads only the optional vehicle-speed signal to stop asking once driving; writes nothing to the car.",
+  "description": "A 9.3 second startup splash for BMW iDrive 7 and iDrive 8 (M8/M3), edge to edge with no margins: whole GTA-style photo (woman, car, logo, no crop) on a Vice City panorama backdrop filling the sides, smooth zoom into her eye, the owner's M8 drift video revealed from the pupil, and at the end of the drift the championship trophy alone emerges from the car and grows on a clean black background (no hands, no seat, no car interior). Full-screen layout through a renderer (Store mgu-render on iDrive 8, idrive7-renderd or Store renderer on iDrive 7; no bottom bar). On the wider iDrive 8 area the whole frame stays visible over a darkened cover backdrop from the same frame, with no distortion or crop of the woman/trophy. Starts with the car (autostart) and asks the HMI to open it on wake and stays pending for up to 5 minutes (the welcome/driver-profile screen can hide the first play, so it cycles and restarts at once when the profile is dismissed; tap, driving, or 5 minutes ends it), plays in the big home-screen widget, or from its tile, then closes back to the menu. Reads only the optional vehicle-speed signal to stop asking once driving; writes nothing to the car.",
   "iconGlyph": "M8",
   "id": "m8_gta_startup",
   "loggingId": "OA7M",
   "mguHmi": [
-    "ID7"
+    "ID7",
+    "ID8"
   ],
   "screens": [
     {
@@ -145,7 +146,7 @@
         "Bool"
       ]
     },
-    "comment": "Home-screen widget, same layout/cells as eDrive's (BMW Drive Recorder widget template on ID7 firmware). Put the BIG tile on the home screen: the splash plays in it when the home screen shows. 384x256 fits the G05; the HMI scales/crops it centred on other cars.",
+    "comment": "Home-screen widget, same layout/cells as eDrive's (BMW Drive Recorder widget template on ID7 firmware). Put the BIG tile on the home screen: the splash plays in it when the home screen shows. 384x256 fits the G05; the HMI scales/crops it centred on other cars. The kit builds this widget description for ID7 only, so on ID8 it may not be offered; autostart/tile are the ID8 routes.",
     "image": "BackgroundImage1",
     "layout": "LT_Table_OnlineApps_DriveRecorderWidget",
     "name": "M8 Start Up Animation",
@@ -161,8 +162,5 @@
   },
   "title": "M8 Start Up Animation",
   "vendor": "custom",
-  "version": "1.9.3",
-  "requires": {
-    "idrive7-renderd": "2.1.15"
-  }
+  "version": "1.10.0"
 }

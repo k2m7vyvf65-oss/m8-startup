@@ -1,6 +1,6 @@
 'use strict';
 /**
- * M8 GTA Startup - a 9.3 second splash: photo zoom into her eye, the drift video, then the trophy alone on black for the BMW M8 Gran Coupe (iDrive 7 / MGU).
+ * M8 GTA Startup - a 9.3 second splash: photo zoom into her eye, the drift video, then the trophy alone on black for BMW iDrive 7 and iDrive 8 (MGU; M8 / M3).
  *
  * How it starts (idrive7-apps kit, cauliflowermossgrape/idrive7-apps):
  *   app.json "autostart": true -> build.py writes mguAppStartType "autostart" into the
@@ -60,6 +60,26 @@ const { drawScene, DURATION } = require('./scene');
 const W = 1600, H = 520;
 const FPS = 15;                   // time-based, frames skip if needed
 const WIDGET_W = 768, WIDGET_H = 512; // startWidget size 384x256 at scale 2
+
+// iDrive 8 (2880x960, app area 2880x764 under the status strip) is much
+// wider than the kit's 1600x520 logical page: display.js centres that page
+// with grey margins at the sides. The splash instead fills the renderer's
+// whole visible area: from the placement (surface px = logical * scale +
+// offset) the visible logical rectangle is (-ox/scale, -oy/scale,
+// pl.w/scale, pl.h/scale), and scene.js draws into it (whole frame
+// contained over a darkened cover backdrop, no crop/distortion). iDrive 7
+// (1920x720) keeps the proven 1600 x (520+extra) drawing exactly as before.
+function splashView(ctx, cv) {
+    try {
+        const d = ctx.display, gpu = d && d.gpu, pl = d && d.place;
+        if (!gpu || !gpu.screen || !pl || !pl.full || !(pl.scale > 0)) return null;
+        if (gpu.screen.w !== 2880 || gpu.screen.h !== 960) return null; // ID7: unchanged
+        return {
+            x: -pl.ox / pl.scale, y: -pl.oy / pl.scale,
+            w: pl.w / pl.scale, h: pl.h / pl.scale,
+        };
+    } catch (e) { return null; }
+}
 
 mgu.run({
     // autostart apps must provide background(): without it an autostart start has no
@@ -306,6 +326,7 @@ mgu.run({
             ctx.onTap(guard('tap', () => { if (settings.get('tapToClose') !== false) close(); }));
         }
 
+        let viewLogged = false;
         ctx.loop('MAIN', FPS, guard('render', () => {
             if (!playStart) playStart = Date.now();
             const t = covered ? pausedElapsed
@@ -314,9 +335,14 @@ mgu.run({
             // logical px below the page in the full layout: draw that far
             // down so the animation fills to the bottom of the screen
             const fullH = H + (cv.extra || 0);
+            const view = splashView(ctx, cv);
+            if (view && !viewLogged) {
+                viewLogged = true;
+                log.info('display: iDrive 8 wide area, splash view ' + JSON.stringify(view));
+            }
             cv.clear('#12002b');
             // scene time is authored for DURATION; stretch it to the chosen length
-            drawScene(cv, W, fullH, t * (DURATION / seconds()));
+            drawScene(cv, W, fullH, t * (DURATION / seconds()), view);
             return ui.image('MAIN_GFX', cv);
         }));
 
