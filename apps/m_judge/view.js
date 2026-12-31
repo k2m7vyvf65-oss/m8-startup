@@ -24,7 +24,7 @@
  * polyline, fill, text, textWidth. Node 8 compatible.
  */
 const { visual, hasHebrew } = require('./hebrew');
-const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots, GAUGE_SIGNALS, visibleFaults } = require('./logic');
+const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots, GAUGE_SIGNALS, visibleFaults, faultDetail } = require('./logic');
 const W = 1600, H = 520;
 /* Embedded car pictures (premultiplied RGBA, zlib+base64 in *image.js).
  * 0.30.0 root cause of the Drift/Gauges freeze+jump in the car: the ring
@@ -2051,6 +2051,11 @@ function faultsRects() {
         scanStop: { x: 640, y: 432, w: 320, h: 56 },
         next: { x: 428, y: 458, w: 150, h: 58 },
         prev: { x: 660, y: 458, w: 150, h: 58 },
+        // 0.33.0 fault detail: table rows open the card; in the card the
+        // left list switches fault and the back button returns to the list
+        rows: [0, 1, 2, 3].map((i) => ({ x: 426, y: 218 + i * 59, w: 1140, h: 54 })),
+        detailRows: [0, 1, 2, 3].map((i) => ({ x: 24, y: 116 + i * 80, w: 430, h: 70 })),
+        back: { x: 24, y: 446, w: 430, h: 56 },
     };
 }
 const FAULTS_PER_PAGE = 4;
@@ -2073,11 +2078,91 @@ function drawFaultScan(cv, s, f) {
     cv.strokeRoundRect(btn.x, btn.y, btn.w, btn.h, 12, 2.5, alpha('#FF617A', 0.9));
     uiHe(cv, btn.x + btn.w / 2, btn.y + 38, 'עצור סריקה', 26, UI.white);
 }
+/* Fault detail (0.33.0, owner preview): tap a fault row -> left list of
+ * the page's faults (tap switches), right card with code / unit / status
+ * / Hebrew explanation / severity / what to check, back to the list.
+ * Text comes from logic.faultDetail (dictionary or honest general text).
+ * Read-only, same filtered list as the table. */
+function wrapHe(text, maxChars, maxLines) {
+    const words = String(text || '').split(' ');
+    const lines = [];
+    let cur = '';
+    words.forEach((w) => {
+        if (cur && (cur + ' ' + w).length > maxChars) { lines.push(cur); cur = w; }
+        else cur = cur ? cur + ' ' + w : w;
+    });
+    if (cur) lines.push(cur);
+    if (lines.length > maxLines) {
+        const cut = lines.slice(0, maxLines);
+        cut[maxLines - 1] = cut[maxLines - 1].slice(0, maxChars - 1) + '…';
+        return cut;
+    }
+    return lines;
+}
+function drawFaultDetail(cv, s, f, list, page) {
+    uiChrome(cv, s, 0);
+    const dim2 = '#A7C1D7', red = '#FF617A', lime = '#50E6AB';
+    const cols = [red, UI.blue, UI.gold, dim2];
+    const kind = (r) => r.statusHe === 'פעיל' ? 0 : r.statusHe === 'מאושר' ? 1
+        : r.statusHe === 'ממתין' ? 2 : 3;
+    const rects = faultsRects();
+    const pageList = list.slice(page * FAULTS_PER_PAGE, page * FAULTS_PER_PAGE + FAULTS_PER_PAGE);
+    const sel = Math.max(0, Math.min(f.selected || 0, list.length - 1));
+    // left: the page's faults as cards, selected outlined cyan
+    pageList.forEach((r, i) => {
+        const rect = rects.detailRows[i], idx = kind(r), accent = cols[idx];
+        const on = page * FAULTS_PER_PAGE + i === sel;
+        cv.roundRect(rect.x, rect.y, rect.w, rect.h, 12, on ? '#0A2233' : '#081422');
+        cv.strokeRoundRect(rect.x, rect.y, rect.w, rect.h, 12, on ? 2.5 : 1,
+            on ? UI.cyan : '#19384F');
+        uiNum(cv, rect.x + 28, rect.y + 40, r.code || r.raw || '–', 36, UI.white, 'left');
+        uiNum(cv, rect.x + 28, rect.y + 62, String(r.name || '').split(' ')[0] || '–', 19, dim2, 'left');
+        uiHe(cv, rect.x + rect.w - 42, rect.y + 44, r.statusHe || '', 23, accent, 'right');
+        cv.circle(rect.x + rect.w - 24, rect.y + 36, 9, accent);
+    });
+    // back to the list
+    const back = rects.back;
+    cv.roundRect(back.x, back.y, back.w, back.h, 12, '#05304A');
+    cv.strokeRoundRect(back.x, back.y, back.w, back.h, 12, 2, UI.cyan);
+    cv.polyline([[back.x + 52, back.y + 18], [back.x + 38, back.y + 28], [back.x + 52, back.y + 38]],
+        3.5, UI.cyan);
+    uiHe(cv, back.x + back.w / 2 + 16, back.y + 37, 'חזרה לרשימה', 26, UI.white);
+    // right: detail card
+    const d = faultDetail(list[sel]);
+    const idx = kind(list[sel]), accent = cols[idx];
+    const card = { x: 478, y: 116, w: 1098, h: 390 };
+    cv.roundRect(card.x, card.y, card.w, card.h, 16, '#07111D');
+    cv.strokeRoundRect(card.x, card.y, card.w, card.h, 16, 1.6, alpha(UI.cyan, 0.55));
+    cv.fillRect(card.x + 18, card.y, card.w - 36, 3, UI.cyan);
+    uiNum(cv, card.x + 38, card.y + 62, d.code, 58, UI.gold, 'left');
+    uiNum(cv, card.x + 38, card.y + 96, d.raw + '  ECU ' + d.ecu, 21, dim2, 'left');
+    uiHe(cv, card.x + card.w - 40, card.y + 56, 'פירוט תקלה', 36, UI.cyan, 'right');
+    const pill = { x: card.x + card.w - 240, y: card.y + 76, w: 200, h: 44 };
+    cv.roundRect(pill.x, pill.y, pill.w, pill.h, 22,
+        ['#361923', '#0E2942', '#352913', '#1B2835'][idx]);
+    cv.strokeRoundRect(pill.x, pill.y, pill.w, pill.h, 22, 1.5, accent);
+    uiHe(cv, pill.x + pill.w / 2, pill.y + 31, d.statusHe, 24, accent);
+    const unitLine = 'מחשב ' + d.unitCode + (d.unitHe ? ' · ' + d.unitHe : '');
+    uiHe(cv, card.x + card.w - 40, card.y + 156, unitLine, 28, UI.white, 'right');
+    cv.line(card.x + 40, card.y + 176, card.x + card.w - 40, card.y + 176, 1, alpha(UI.blue, 0.3));
+    uiHe(cv, card.x + card.w - 40, card.y + 210, 'הסבר', 23, UI.cyan, 'right');
+    wrapHe(d.explanation, 56, 2).forEach((ln, i) =>
+        uiHe(cv, card.x + card.w - 40, card.y + 246 + i * 36, ln, 27, UI.white, 'right'));
+    uiHe(cv, card.x + card.w - 40, card.y + 332, 'חומרה: ' + d.severity, 25, UI.gold, 'right');
+    wrapHe('מה לבדוק: ' + d.check, 66, 1).forEach((ln) =>
+        uiHe(cv, card.x + card.w - 40, card.y + 370, ln, 25, lime, 'right'));
+}
 function drawFaults(cv, s) {
     const f = s.faults || { phase: 'idle', progress: 0, step: '', list: [], total: null, page: 0, units: 0 };
     if (f.phase === 'running') { drawFaultScan(cv, s, f); return; }
     // 0.28.0: only active/confirmed/pending are shown (stored/no-status hidden)
     const list = visibleFaults(f.list || []);
+    // 0.33.0: a tapped row opens its Hebrew detail card (back returns)
+    if (f.selected !== null && f.selected !== undefined && list.length) {
+        const selPage = Math.floor(Math.max(0, Math.min(f.selected, list.length - 1)) / FAULTS_PER_PAGE);
+        drawFaultDetail(cv, s, f, list, selPage);
+        return;
+    }
     const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
     const page = Math.max(0, Math.min(f.page || 0, pages - 1));
     const running = f.phase === 'running';
@@ -2206,6 +2291,8 @@ function drawFaults(cv, s) {
             cv.roundRect(480, y + 9, 142, 36, 7,
                 ['#361923', '#0E2942', '#352913', '#1B2835'][idx]);
             he(551, y + 34, r.statusHe || labels[idx], 20, accent);
+            // 0.33.0: chevron - the whole row opens the detail card
+            cv.polyline([[456, y + 18], [444, y + 27], [456, y + 36]], 3, UI.cyan);
         });
     } else {
         he(995, 334, done ? 'אין תקלות פעילות, מאושרות או ממתינות'
@@ -2235,8 +2322,7 @@ function drawFaults(cv, s) {
         cv.roundRect(1574, trackY + (trackH - thumbH) * (page / (pages - 1)), 6, thumbH, 3, UI.cyan);
     }
     if (s.data && s.data.demo) he(1113, 494, 'נתוני הדגמה בלבד', 19, dim2);
-    field(1360, 495, 'ISTA', 20, 5, UI.blue);
-    he(1462, 494, 'פירוט מלא ב־', 19, dim2);
+    if (pageList.length) he(1462, 494, 'לחץ על תקלה לפירוט', 20, UI.cyan);
 }
 
 
@@ -2368,9 +2454,27 @@ function registerTargets(cv, state) {
         const f = state.faults || {};
         if (f.phase === 'running') {
             t(fr.scanStop, () => a.faults(), 'faults-stop');
+        } else if (f.selected !== null && f.selected !== undefined &&
+                visibleFaults(f.list || []).length) {
+            // 0.33.0 detail card: left list switches, back returns
+            const list = visibleFaults(f.list || []);
+            const selPage = Math.floor(Math.max(0, Math.min(f.selected, list.length - 1)) / FAULTS_PER_PAGE);
+            const n = Math.min(FAULTS_PER_PAGE, list.length - selPage * FAULTS_PER_PAGE);
+            for (let i = 0; i < n; i++) {
+                const at = selPage * FAULTS_PER_PAGE + i;
+                t(fr.detailRows[i], () => a.faultsSelect(at), 'faults-detail-' + at);
+            }
+            t(fr.back, () => a.faultsBack(), 'faults-back');
         } else {
             t(fr.button, () => a.faults(), 'faults-read');
-            const pages = Math.max(1, Math.ceil(visibleFaults(f.list || []).length / FAULTS_PER_PAGE));
+            const list = visibleFaults(f.list || []);
+            const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
+            const page = Math.max(0, Math.min(f.page || 0, pages - 1));
+            const n = Math.min(FAULTS_PER_PAGE, list.length - page * FAULTS_PER_PAGE);
+            for (let i = 0; i < n; i++) {
+                const at = page * FAULTS_PER_PAGE + i;
+                t(fr.rows[i], () => a.faultsSelect(at), 'faults-row-' + at);
+            }
             if (pages > 1) {
                 t(fr.next, () => a.faultsNext(), 'faults-next');
                 t(fr.prev, () => a.faultsPrev(), 'faults-prev');

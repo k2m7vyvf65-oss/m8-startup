@@ -317,7 +317,7 @@ mgu.run({
          * 03, 07 pass; 14 clear and everything else is blocked in code.
          * Leaving the screen stops the scan. Demo never asks the car. */
         const discovery = { phase: 'idle', progress: 0, step: '', rows: discoveryRows(), code: '' };
-        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0 };
+        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0, selected: null };
         let scanStop = false, scanGen = 0, faultDiag = null;
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const ensureLink = () => {
@@ -597,7 +597,7 @@ mgu.run({
             if (!scanGate(faults)) return;
             const gen = ++scanGen; scanStop = false;
             faults.phase = 'running'; faults.progress = 0; faults.list = []; faults.message = '';
-            faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0;
+            faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0; faults.selected = null;
             const demo = !!(latest.data && latest.data.demo);
             if (demo) {
                 const steps = ['מחפש יחידות…', 'קורא תקלות ממחשב מנוע…', 'קורא תקלות מגיר…'];
@@ -758,6 +758,16 @@ mgu.run({
                 faults.page = Math.min(pages - 1, faults.page + 1);
             }),
             faultsPrev: guard('actFaultsPrev', () => { faults.page = Math.max(0, faults.page - 1); }),
+            // 0.33.0: tap a fault row -> Hebrew detail card; back -> list.
+            // Index is into the filtered (active/confirmed/pending) list.
+            faultsSelect: guard('actFaultsSelect', (i) => {
+                const n = visibleFaults(faults.list).length;
+                if (i >= 0 && i < n) {
+                    faults.selected = i;
+                    faults.page = Math.floor(i / view.FAULTS_PER_PAGE);
+                }
+            }),
+            faultsBack: guard('actFaultsBack', () => { faults.selected = null; }),
         };
         BUTTONS.forEach((btn, i) => {
             if (ui.onClick) ui.onClick(btn, guard('modeButton', () => setMode(i)));
@@ -839,7 +849,28 @@ mgu.run({
                 if (mode === 5) {
                     const fr = view.faultsRects();
                     if (faults.phase === 'running' && inRect(fr.scanStop)) { actions.faults(); return; }
+                    const flist = visibleFaults(faults.list);
+                    if (faults.selected !== null && faults.selected !== undefined && flist.length) {
+                        if (inRect(fr.back)) { actions.faultsBack(); return; }
+                        const selPage = Math.floor(Math.max(0,
+                            Math.min(faults.selected, flist.length - 1)) / view.FAULTS_PER_PAGE);
+                        for (let i = 0; i < fr.detailRows.length; i++) {
+                            const at = selPage * view.FAULTS_PER_PAGE + i;
+                            if (at < flist.length && inRect(fr.detailRows[i])) {
+                                actions.faultsSelect(at); return;
+                            }
+                        }
+                        return;
+                    }
                     if (inRect(fr.button)) { actions.faults(); return; }
+                    const pages = Math.max(1, Math.ceil(flist.length / view.FAULTS_PER_PAGE));
+                    const fpage = Math.max(0, Math.min(faults.page || 0, pages - 1));
+                    for (let i = 0; i < fr.rows.length; i++) {
+                        const at = fpage * view.FAULTS_PER_PAGE + i;
+                        if (at < flist.length && inRect(fr.rows[i])) {
+                            actions.faultsSelect(at); return;
+                        }
+                    }
                     if (inRect(fr.next)) { actions.faultsNext(); return; }
                     if (inRect(fr.prev)) { actions.faultsPrev(); return; }
                 }

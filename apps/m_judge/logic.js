@@ -914,8 +914,10 @@ function demoDiscoveryRows() {
  * 0x22/0x01/0x06/0x09, so DTC reads go through kit Diag directly behind
  * faultRequestAllowed() below - a local whitelist that throws/blocks
  * everything except the three reads above (unit-tested, incl. 0x14).
- * No fault descriptions are invented: code + unit + status only;
- * descriptions need ISTA.
+ * Descriptions (0.33.0) come only from the Hebrew dictionary below
+ * (faultDetail): exact BMW codes seen on the owner's car + standard
+ * SAE OBD codes. Anything else gets a general unit/status explanation
+ * that says so - never an invented description. Full detail: ISTA.
  */
 function faultRequestAllowed(sid, data) {
     const d = Array.isArray(data) ? data : [];
@@ -1038,6 +1040,141 @@ function demoFaults() {
         { ecu: 0x18, name: 'EGS gearbox', code: 'U0100', raw: 'C10000', status: 0x04, statusHe: 'ממתין' },
         { ecu: 0x29, name: 'DSC brakes', code: 'C0035', raw: '403500', status: 0x08, statusHe: 'מאושר' },
     ];
+}
+
+/* Fault detail in Hebrew (0.33.0): tap a fault row -> card with code /
+ * unit / status / explanation / severity / what to check, like the
+ * owner's preview. The dictionary holds ONLY codes we can stand behind:
+ * exact BMW codes read on the owner's M8 (ISTA 2026-12-15) and standard
+ * SAE J2012 OBD codes (P/C/B/U families). An unknown code is NOT given
+ * an invented meaning: the card says there is no exact explanation in
+ * the dictionary and explains only what the unit + status mean, with
+ * ISTA as the next step. Severity is a triage hint from status + unit,
+ * labelled as such, not a BMW classification. Read-only: this only
+ * formats a fault that was already read. */
+const FAULT_UNIT_HE = {
+    DME: 'מנוע', EGS: 'תיבת הילוכים', DSC: 'בקרת יציבות ובלמים',
+    BDC: 'מרכב וחשמל', ATM: 'תקשורת ומיקום', TCB: 'תקשורת ומיקום',
+    PDC: 'חיישני חניה', USS: 'חיישני חניה', KOMBI: 'לוח מחוונים',
+    IHKA: 'מיזוג אוויר', EPS: 'הגה חשמלי', VTG: 'תיבת טרנספר',
+    KAFAS: 'מצלמת עזר נהג', FRR: 'רדאר קדמי', SRR: 'רדאר צד',
+    ACSM: 'כריות אוויר ובטיחות', FLM: 'פנס', FZD: 'גג ומרכז תקרה',
+    GWS: 'בורר הילוכים', ZBE: 'בקר iDrive', RAM: 'מערכת שמע',
+    VDP: 'בולמים אדפטיביים', HKFM: 'דלת תא מטען', ICAM: 'מצלמות',
+    SAS: 'חיישני עזר נהג', DCS: 'מצלמת נהג', Head: 'יחידת ראש ומולטימדיה',
+};
+/* [explanation, severity, what to check] - exact BMW raw codes. */
+const FAULT_EXACT = {
+    '026180': ['תעודות החיבור לשרת BMW לא מוכנות. האפליקציה וההנעה מרחוק לא יתחברו',
+        'בינונית - לא עוצר נסיעה', 'Provisioning לישראל אצל מומחה, לא החלפת מחשב קודם'],
+    '803269': ['חיישן חניה קדמי חסום או שבור. החיישן לא רואה ומערכת החניה מוגבלת',
+        'בינונית - עזר נהג מוגבל', 'בדוק את החיישן הקדמי בעין: שבר, לכלוך או צבע עליו'],
+    '030E08': ['מצבר הרכב חלש. מתח נמוך יכול להקפיץ תקלות נוספות במחשבים אחרים',
+        'בינונית - לטעון ולבדוק', 'טען את המצבר ובדוק מתח וגיל מצבר לפני החלפת חלקים'],
+    '804415': ['סוללת מפתח הרכב חלשה. המפתח עלול להפסיק לעבוד בקרוב',
+        'נמוכה - להחליף סוללה', 'החלף סוללה במפתח ובדוק שהתקלה לא חוזרת'],
+};
+/* Standard SAE OBD codes (the code column, e.g. P0301). */
+const FAULT_CODE = {
+    P0300: ['החטאות הצתה במספר צילינדרים. המנוע לא שורף כמו שצריך',
+        'גבוהה - לא ללחוץ חזק', 'מצתים, סלילי הצתה, דלק ודחיסה - לבדוק בקרוב'],
+    P0171: ['תערובת ענייה בבנק 1: יותר מדי אוויר או פחות מדי דלק',
+        'בינונית - לבדוק בקרוב', 'דליפת אוויר, חיישן אוויר, לחץ דלק וחיישן חמצן'],
+    P0174: ['תערובת ענייה בבנק 2: יותר מדי אוויר או פחות מדי דלק',
+        'בינונית - לבדוק בקרוב', 'דליפת אוויר, חיישן אוויר, לחץ דלק וחיישן חמצן'],
+    P0172: ['תערובת עשירה בבנק 1: יותר מדי דלק או פחות מדי אוויר',
+        'בינונית - לבדוק בקרוב', 'חיישן אוויר, לחץ דלק, מזרקים וחיישן חמצן'],
+    P0175: ['תערובת עשירה בבנק 2: יותר מדי דלק או פחות מדי אוויר',
+        'בינונית - לבדוק בקרוב', 'חיישן אוויר, לחץ דלק, מזרקים וחיישן חמצן'],
+    P0420: ['יעילות הממיר הקטליטי בבנק 1 מתחת לסף. פליטה לא נקייה',
+        'בינונית - לא עוצר נסיעה', 'חיישני חמצן לפני ואחרי הממיר, ומצב הממיר עצמו'],
+    P0430: ['יעילות הממיר הקטליטי בבנק 2 מתחת לסף. פליטה לא נקייה',
+        'בינונית - לא עוצר נסיעה', 'חיישני חמצן לפני ואחרי הממיר, ומצב הממיר עצמו'],
+    P0128: ['נוזל הקירור לא מגיע לטמפרטורת עבודה. לרוב טרמוסטט פתוח',
+        'בינונית - לבדוק בקרוב', 'טרמוסטט, מפלס נוזל קירור וחיישן טמפרטורה'],
+    P0520: ['מעגל חיישן לחץ השמן לא תקין. הקריאה לא אמינה',
+        'גבוהה - לוודא לחץ שמן', 'חיווט וחיישן לחץ שמן, ולוודא לחץ שמן אמיתי'],
+    P0562: ['מתח מערכת נמוך. מצבר חלש או טעינה חלשה',
+        'בינונית - לטעון ולבדוק', 'מצבר, אלטרנטור וחיבורי הארקה'],
+    P0563: ['מתח מערכת גבוה מדי. חשש לטעינת יתר',
+        'בינונית - לבדוק בקרוב', 'אלטרנטור ווסת מתח, וחיבורי מצבר'],
+    P0700: ['מחשב הגיר ביקש להדליק נורת תקלה. יש תקלת גיר נוספת',
+        'גבוהה - לבדוק גיר', 'לקרוא את תקלות הגיר עצמן ב־ISTA'],
+    U0100: ['איבוד תקשורת עם מחשב המנוע. מחשב אחר לא שומע אותו',
+        'גבוהה - לבדוק בקרוב', 'מתח, הארקה וחיווט תקשורת בין המחשבים'],
+    U0101: ['איבוד תקשורת עם מחשב הגיר. מחשב אחר לא שומע אותו',
+        'גבוהה - לבדוק בקרוב', 'מתח, הארקה וחיווט תקשורת בין המחשבים'],
+    U0121: ['איבוד תקשורת עם מחשב הבלמים והיציבות',
+        'גבוהה - עזר נהג מוגבל', 'מתח, הארקה וחיווט למחשב הבלמים'],
+    C0035: ['חיישן מהירות גלגל קדמי שמאלי לא תקין או אות לא סביר',
+        'בינונית - עזר נהג מוגבל', 'חיישן, חיווט וטבעת שיניים בגלגל הקדמי שמאלי'],
+    C0040: ['חיישן מהירות גלגל קדמי ימני לא תקין או אות לא סביר',
+        'בינונית - עזר נהג מוגבל', 'חיישן, חיווט וטבעת שיניים בגלגל הקדמי ימני'],
+    C0045: ['חיישן מהירות גלגל אחורי שמאלי לא תקין או אות לא סביר',
+        'בינונית - עזר נהג מוגבל', 'חיישן, חיווט וטבעת שיניים בגלגל האחורי שמאלי'],
+    C0050: ['חיישן מהירות גלגל אחורי ימני לא תקין או אות לא סביר',
+        'בינונית - עזר נהג מוגבל', 'חיישן, חיווט וטבעת שיניים בגלגל האחורי ימני'],
+};
+/* Standard OBD families by pattern (still SAE meanings, not guesses). */
+function faultPattern(code) {
+    let m = /^P030([1-8])$/.exec(code);
+    if (m) return ['החטאת הצתה בצילינדר ' + m[1] + ' לפי הקוד. הצילינדר לא שורף כמו שצריך',
+        'גבוהה - לא ללחוץ חזק', 'מצת וסליל של הצילינדר, אחר כך מזרק ודחיסה'];
+    if (/^P044[0-6]$/.test(code) || code === 'P0455' || code === 'P0456')
+        return ['תקלה במערכת אדי הדלק: דליפה או שסתום שלא עובד',
+            'נמוכה - לא עוצר נסיעה', 'פקק דלק, צנרת אדים ושסתום אוורור מיכל'];
+    if (/^P011[6-9]$/.test(code))
+        return ['חיישן טמפרטורת נוזל הקירור: אות לא תקין או לא סביר',
+            'בינונית - לבדוק בקרוב', 'חיישן טמפרטורה, חיווט ומפלס נוזל קירור'];
+    if (/^P010[0-3]$/.test(code))
+        return ['חיישן כמות האוויר: אות לא תקין או לא סביר',
+            'בינונית - לבדוק בקרוב', 'חיישן אוויר, פילטר אוויר ודליפות בצנרת'];
+    if (code === 'P0110' || code === 'P0111' || code === 'P0112' || code === 'P0113')
+        return ['חיישן טמפרטורת אוויר נכנס: אות לא תקין או לא סביר',
+            'נמוכה - לבדוק בהזדמנות', 'חיישן טמפרטורת אוויר וחיווט אליו'];
+    if (/^P001[0-4]$/.test(code))
+        return ['תזמון גל הזיזים לא במקום: מערכת התזמון המשתנה לא מגיעה ליעד',
+            'בינונית - לבדוק בקרוב', 'מפלס ומצב שמן מנוע, שסתומי תזמון ושרשרת'];
+    if (/^P052[1-3]$/.test(code))
+        return ['לחץ שמן מנוע מחוץ לטווח או אות חיישן לא סביר',
+            'גבוהה - לוודא לחץ שמן', 'מפלס שמן, חיישן לחץ שמן ולחץ אמיתי במד'];
+    if (/^U0/.test(code))
+        return ['תקלת תקשורת בין מחשבי הרכב. מחשב אחד לא שומע מחשב אחר',
+            'בינונית - תלוי במחשב', 'מתח מצבר, הארקות וחיווט תקשורת'];
+    if (/^C0/.test(code))
+        return ['תקלת שלדה או בלמים לפי משפחת הקוד, בלי פירוט מדויק במילון',
+            'בינונית - עזר נהג מוגבל', 'לקרוא פירוט מלא ב־ISTA לפני החלפת חלקים'];
+    if (/^B0/.test(code))
+        return ['תקלת מרכב או חשמל לפי משפחת הקוד, בלי פירוט מדויק במילון',
+            'נמוכה - תלוי בתקלה', 'לקרוא פירוט מלא ב־ISTA לפני החלפת חלקים'];
+    return null;
+}
+/** Detail card data for one fault row (already read; never writes). */
+function faultDetail(f) {
+    const row = f || {};
+    const raw = String(row.raw || '').toUpperCase();
+    const code = String(row.code || '').toUpperCase();
+    const unitCode = String(row.name || '').split(' ')[0] || '';
+    const unitHe = FAULT_UNIT_HE[unitCode] || '';
+    const statusHe = row.statusHe || dtcStatusHe(row.status || 0);
+    const hit = FAULT_EXACT[raw] || FAULT_CODE[code] || faultPattern(code);
+    const critical = ['DME', 'EGS', 'DSC', 'EPS', 'ACSM'].indexOf(unitCode) >= 0;
+    const severity = hit ? hit[1]
+        : statusHe === 'פעיל' && critical ? 'גבוהה - לבדוק בקרוב'
+        : statusHe === 'פעיל' ? 'בינונית - תקלה פעילה עכשיו'
+        : statusHe === 'מאושר' ? 'בינונית - תקלה מאושרת בזיכרון'
+        : 'נמוכה - ממתינה, לעקוב אם חוזרת';
+    return {
+        code: code || raw || '–', raw: raw || '–',
+        ecu: typeof row.ecu === 'number' ? hex2(row.ecu) : '–',
+        unitCode: unitCode === 'ATM' ? 'ATM / TCB' : unitCode || '–', unitHe, statusHe,
+        known: !!hit,
+        explanation: hit ? hit[0]
+            : 'אין הסבר מדויק במילון לקוד זה. התקלה נרשמה במחשב ' +
+              (unitHe || unitCode || 'הרכב') + ' והסטטוס שלה ' + statusHe,
+        severity,
+        check: hit ? hit[2] : 'צלם את הקוד ובדוק פירוט מלא ב־ISTA לפני החלפת חלקים',
+    };
 }
 
 /* ---------------- Live Data (לייב דאטה) ---------------- */
@@ -1411,7 +1548,7 @@ module.exports = {
     decodeSupportedPids, discoveryWorstCase, parkedCheck,
     decodeDiscoveryPid, discoveryRows, discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, formatDtc, dtcStatusHe, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
-    FAULT_STATUS_MASK, faultVisible, visibleFaults,
+    FAULT_STATUS_MASK, faultVisible, visibleFaults, faultDetail,
     LIVE_GROUPS, LIVE_PER_PAGE, LIVE_SIGNALS, LIVE_PIDS, LIVE_FAST, LIVE_POLL_ORDER,
     decodeLivePid, liveRowsForGroup, livePage, LiveData, demoLiveValues, demoLiveState,
 };
