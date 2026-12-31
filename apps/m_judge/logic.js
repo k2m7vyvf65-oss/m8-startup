@@ -732,11 +732,73 @@ function gaugeState(d, model, diag, settings) {
     return g;
 }
 
+
+/* ---------------- Dyno estimate (0.35.0) ----------------
+ * Live estimated power from longitudinal acceleration + settings mass:
+ * wheel power = m*a*v + rolling/aero losses, converted to hp. Torque
+ * (kgm) is derived from that power at current rpm, so the blue hp and
+ * red torque curves stay consistent. This is an estimate, not a dyno:
+ * slope, wind, gear shifts and signal smoothing all move it. Only hard
+ * acceleration counts; peaks/curve bins are kept for the session and
+ * all-time peaks go to Diary. */
+class DynoJudge {
+    constructor() {
+        this.massKg = null; this.prev = null; this.accel = 0;
+        this.hp = 0; this.torqueKgm = 0; this.active = false;
+        this.peakHp = 0; this.peakHpRpm = 0;
+        this.peakTorqueKgm = 0; this.peakTorqueRpm = 0;
+        this.curve = {}; // rpm bin (200) -> {rpm,hp,torqueKgm}
+    }
+    setMass(kg) { const v = num(kg); this.massKg = v !== null && v > 0 ? v : null; }
+    feed(d, t) {
+        const speed = num(d && d.speed), rpm = num(d && d.rpm);
+        if (speed === null || !this.massKg) { this.active = false; this.hp = 0; this.torqueKgm = 0; return null; }
+        let a = null;
+        if (this.prev && t > this.prev.t && t - this.prev.t <= 1000) {
+            a = ((speed - this.prev.speed) / 3.6) / ((t - this.prev.t) / 1000);
+        }
+        const gLong = num(d && d.gLong);
+        if (gLong !== null && Math.abs(gLong) < 2) {
+            const ga = gLong * 9.81;
+            a = a === null ? ga : a * 0.55 + ga * 0.45;
+        }
+        this.prev = { speed, t };
+        if (a === null || !isFinite(a)) { this.active = false; return null; }
+        a = clamp(a, -8, 8);
+        this.accel += (a - this.accel) * 0.35;
+        const v = speed / 3.6;
+        const lossesW = this.massKg * 9.81 * 0.012 * v + 0.42 * v * v * v;
+        let hp = (this.massKg * this.accel * v + lossesW) / 735.5;
+        hp = clamp(hp, 0, 1400);
+        this.active = speed >= 30 && this.accel >= 1.2 && rpm !== null && rpm >= 2500;
+        if (!this.active) { this.hp *= 0.7; if (this.hp < 1) this.hp = 0; this.torqueKgm = 0; return null; }
+        this.hp += (hp - this.hp) * 0.45;
+        this.torqueKgm = rpm > 0 ? clamp((this.hp * 735.5 / 1000) * 9549 / rpm / 9.80665, 0, 220) : 0;
+        const bin = Math.round(rpm / 200) * 200;
+        const old = this.curve[bin];
+        if (!old || this.hp > old.hp) this.curve[bin] = { rpm: bin, hp: this.hp, torqueKgm: this.torqueKgm };
+        let changed = false;
+        if (this.hp > this.peakHp) { this.peakHp = this.hp; this.peakHpRpm = rpm; changed = true; }
+        if (this.torqueKgm > this.peakTorqueKgm) { this.peakTorqueKgm = this.torqueKgm; this.peakTorqueRpm = rpm; changed = true; }
+        return changed ? { hp: this.peakHp, hpRpm: this.peakHpRpm,
+            torqueKgm: this.peakTorqueKgm, torqueRpm: this.peakTorqueRpm } : null;
+    }
+    snapshot() {
+        return { hp: Math.round(this.hp), torqueKgm: Math.round(this.torqueKgm * 10) / 10,
+            active: this.active, accel: this.accel, massKg: this.massKg,
+            peakHp: Math.round(this.peakHp), peakHpRpm: Math.round(this.peakHpRpm),
+            peakTorqueKgm: Math.round(this.peakTorqueKgm * 10) / 10,
+            peakTorqueRpm: Math.round(this.peakTorqueRpm),
+            curve: Object.keys(this.curve).map((k) => this.curve[k]).sort((a, b) => a.rpm - b.rpm) };
+    }
+}
+
 /* ---------------- M Diary ---------------- */
 
 const emptyRecords = () => ({
     best0100: null, best100200: null, bestDriftScore: 0, bestDriftStars: 0,
     maxSpeed: 0, maxGLat: 0, maxGLong: 0, maxRpm: 0,
+    bestDynoHp: 0, bestDynoHpRpm: 0, bestDynoTorqueKgm: 0, bestDynoTorqueRpm: 0,
 });
 
 class Diary {
@@ -769,6 +831,13 @@ class Diary {
         const key = kind === 't0100' ? 'best0100' : 'best100200';
         this._lower(this.session, key, seconds, false);
         this._lower(this.allTime, key, seconds, true);
+    }
+    noteDyno(hp, hpRpm, torqueKgm, torqueRpm) {
+        [this.session, this.allTime].forEach((rec, i) => {
+            const all = i === 1;
+            if (hp > rec.bestDynoHp) { rec.bestDynoHp = hp; rec.bestDynoHpRpm = hpRpm || 0; if (all) this.dirty = true; }
+            if (torqueKgm > rec.bestDynoTorqueKgm) { rec.bestDynoTorqueKgm = torqueKgm; rec.bestDynoTorqueRpm = torqueRpm || 0; if (all) this.dirty = true; }
+        });
     }
     noteDrift(score, stars) {
         this._raise(this.session, 'bestDriftScore', score, false);
@@ -1479,6 +1548,7 @@ class Judge {
     constructor(savedRecords, opts) {
         this.drift = new DriftJudge();
         this.launch = new LaunchJudge();
+        this.dyno = new DynoJudge();
         this.diary = new Diary(savedRecords);
         // launch שיא קודם = all-time diary best before this session's runs
         this.launch.best.t0100 = this.diary.allTime.best0100;
@@ -1488,6 +1558,7 @@ class Judge {
         this.settings = normalizeSettings(opts && opts.settings, opts && opts.model);
         this.model = this.settings.model;
         this.launch.setMass(settingsState(this.settings).totalMassKg);
+        this.dyno.setMass(settingsState(this.settings).totalMassKg);
         this.data = {};
         this.diag = {};   // track-gauge diagnostics values (main.js polls)
         this.misfires = [null, null, null, null, null, null, null, null]; // service 06 counts (main.js polls)
@@ -1498,6 +1569,7 @@ class Judge {
         this.settings = normalizeSettings(settings, this.model);
         this.model = this.settings.model;
         this.launch.setMass(settingsState(this.settings).totalMassKg);
+        this.dyno.setMass(settingsState(this.settings).totalMassKg);
         return settingsState(this.settings);
     }
     feed(d, t) {
@@ -1507,6 +1579,8 @@ class Judge {
             this.diary.noteDrift(finishedDrift.score, finishedDrift.stars);
         }
         this.launch.feed(this.data, t).forEach((e) => this.diary.noteLaunch(e.kind, e.seconds));
+        const dynoPeak = this.dyno.feed(this.data, t);
+        if (dynoPeak) this.diary.noteDyno(Math.round(dynoPeak.hp), Math.round(dynoPeak.hpRpm), Math.round(dynoPeak.torqueKgm * 10) / 10, Math.round(dynoPeak.torqueRpm));
         this.diary.feed(this.data);
         // live table: vehicle signals every sample; demo fills every row
         this.liveData.updateMany({
@@ -1522,6 +1596,7 @@ class Judge {
             data: this.data,
             drift: this.drift.snapshot(),
             launch: this.launch.snapshot(now || Date.now()),
+            dyno: this.dyno.snapshot(),
             misfires: misfireState(this.data && this.data.demo ? demoMisfires() : this.misfires),
             gauges: gaugeState(this.data, this.model,
                 this.data && this.data.demo ? demoTrackData(this.data) : this.diag,
@@ -1555,7 +1630,7 @@ module.exports = {
     misfireState, demoMisfires,
     gaugeState, TRACK_PIDS, trackLevel,
     pidIat, pidBoostBar, pidRailBar, pidLambda, demoTrackData,
-    Diary, Judge, emptyRecords,
+    Diary, Judge, DynoJudge, emptyRecords,
     DISCOVERY_CAP, DISCOVERY_PIDS, DISCOVERY_BITMAPS, DISCOVERY_TARGETS,
     decodeSupportedPids, discoveryWorstCase, parkedCheck,
     decodeDiscoveryPid, discoveryRows, discoverySummaryCode, demoDiscoveryRows, hex2,

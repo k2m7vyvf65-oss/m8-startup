@@ -97,7 +97,7 @@ const drawRingImage = (cv, x, y, w, h) => drawImage(cv, 'ringimage', x, y, w, h)
 const drawRearImage = (cv, x, y, w, h) => drawImage(cv, 'rearimage', x, y, w, h);
 const drawFrontImage = (cv, x, y, w, h) => drawImage(cv, 'frontimage', x, y, w, h);
 
-const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'יומן', 'גילוי', 'תקלות'];
+const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'דיינו', 'יומן', 'גילוי', 'תקלות'];
 const C = {
     // Vice City palette
     sky: [[0, '#05070d'], [0.5, '#04060b'], [1, '#020308']],
@@ -847,13 +847,13 @@ function drawDrift(cv, s) {
     num(1408, 40, 'M JUDGE', 35, UI.white);
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
-    const tab = W / 6;
-    ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+    const tab = W / 7;
+    ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
         if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
-        he((i + 0.5) * tab, 85, t, 24, i === 5 ? UI.white : UI.dim);
+        he((i + 0.5) * tab, 85, t, 24, i === 6 ? UI.white : UI.dim);
     });
     line(0, 98, W, 98, UI.cyan, 1, 0.45);
-    line(1357, 97, 1576, 97, UI.cyan, 4);
+    line(1399, 97, 1572, 97, UI.cyan, 4);
     [392, 1208].forEach((x) => line(x, 111, x, 507, UI.cyan, 1, 0.47));
 
     // centre floor grid + score / multiplier
@@ -1062,13 +1062,13 @@ function drawLaunch(cv, s) {
     num(1408, 40, 'M JUDGE', 35, UI.white);
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
-    const tab = W / 6;
-    ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+    const tab = W / 7;
+    ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
         if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
-        he((i + 0.5) * tab, 85, t, 24, i === 4 ? UI.white : UI.dim);
+        he((i + 0.5) * tab, 85, t, 24, i === 5 ? UI.white : UI.dim);
     });
     line(0, 98, W, 98, UI.cyan, 1, 0.45);
-    line(1090, 97, 1309, 97, UI.cyan, 4);
+    line(1170, 97, 1343, 97, UI.cyan, 4);
 
     // state from live timing: running > done (a last time) > ready > idle
     const running = F(l.running0100) ? '0-100' : F(l.running100200) ? '100-200' : null;
@@ -1235,7 +1235,7 @@ function drawMisfirePage(cv, s) {
     const m = s.misfires || { cells: [], total: null, known: 0, partial: false, level: 'missing' };
     const cells = m.cells && m.cells.length === 8 ? m.cells
         : [1, 2, 3, 4, 5, 6, 7, 8].map((cyl) => ({ cyl, count: null, level: 'missing' }));
-    uiChrome(cv, s, 3);
+    uiChrome(cv, s, 4);
     subTitle(cv, 'מיספיירים', 'ספירה לפי צילינדר · מחזור נהיגה זה');
     backButton(cv, gaugesRects().back, 'חזרה לשעונים');
     const colOf = (cell) => cell.level === 'hot' ? '#FF617A' : cell.level === 'warn' ? UI.gold
@@ -1469,7 +1469,7 @@ function uiStripes(cv, x, y) {
 
 /* Shared owner-spec chrome/cards (0.25.0 diary + discovery): same header,
  * tabs, palette and type as gauges/drift/launch/faults. activeFromLeft is
- * the index in the left-to-right tab list (faults 0 ... drift 5). */
+ * the index in the left-to-right tab list (faults 0 ... drift 6). */
 function uiChrome(cv, s, activeFromLeft) {
     cv.fillRect(0, 0, W, H, UI.bg);
     cv.fillRect(0, 0, W, 54, UI.head);
@@ -1487,8 +1487,8 @@ function uiChrome(cv, s, activeFromLeft) {
     uiNum(cv, 1408, 40, 'M JUDGE', 35, UI.white);
     uiStripes(cv, 1526, 15);
     cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
-    const tab = W / 6;
-    ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+    const tab = W / 7;
+    ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
         if (i) cv.line(i * tab, 65, i * tab, 88, 1, alpha(UI.blue, 0.52));
         uiHe(cv, (i + 0.5) * tab, 85, t, 24, i === activeFromLeft ? UI.white : UI.dim);
     });
@@ -1588,13 +1588,13 @@ function drawGauges(cv, s) {
     uiNum(cv, 1408, 40, 'M JUDGE', 35, UI.white);
     uiStripes(cv, 1526, 15);
     cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
-    const tabs = ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'], tab = W / 6;
+    const tabs = ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'], tab = W / 6;
     tabs.forEach((t, i) => {
         if (i) cv.line(i * tab, 65, i * tab, 88, 1, alpha(UI.blue, 0.52));
-        uiHe(cv, (i + 0.5) * tab, 85, t, 24, i === 3 ? UI.white : UI.dim);
+        uiHe(cv, (i + 0.5) * tab, 85, t, 24, i === 4 ? UI.white : UI.dim);
     });
     cv.line(0, 98, W, 98, 1, alpha(UI.cyan, 0.45));
-    cv.line(824, 97, 1043, 97, 4, UI.cyan);
+    cv.line(942, 97, 1115, 97, 4, UI.cyan);
     [392, 1208].forEach((x) => cv.line(x, 111, x, 507, 1, alpha(UI.cyan, 0.47)));
     for (let i = -10; i <= 10; i++) cv.line(800 + i * 20, 239, 800 + i * 40, 427, 1, alpha('#116BBF', 0.15));
     for (let i = 0; i < 10; i++) cv.line(412, 241 + i * i * 2.2, 1188, 241 + i * i * 2.2, 1, alpha('#147ACA', 0.14));
@@ -1694,7 +1694,7 @@ function drawLive(cv, s) {
     const filtered = liveRowsForGroup(live.rows || [], group);
     const pg = livePage(filtered, ui.page || 0);
     const rects = liveRects();
-    uiChrome(cv, s, 3);
+    uiChrome(cv, s, 4);
     subTitle(cv, 'לייב דאטה', 'קריאה בלבד · ' + (live.frozen ? 'מוקפא' : 'חי'));
     backButton(cv, rects.back, 'חזרה לשעונים');
     rects.chips.forEach((chip) => {
@@ -1776,7 +1776,7 @@ function selectionRects() {
 function drawSelection(cv, s) {
     const slots = normalizeGaugeSlots(s.settings && s.settings.gaugeSlots);
     const selected = slots.filter((k) => k);
-    uiChrome(cv, s, 3);
+    uiChrome(cv, s, 4);
     subTitle(cv, 'בחירת מדדים', 'תצוגת שעונים');
     backButton(cv, selectionRects().back, 'חזרה לשעונים');
     selectionRects().cards.forEach((r, i) => {
@@ -1889,6 +1889,79 @@ function drawSettings(cv, s) {
 /* יומן (0.26.0 owner 04-Journal): 8 personal-record cards, 4x2, with
  * the session figure beside each all-time record; profile strip below
  * with the settings button at the left. */
+
+/* Dyno (0.35.0, between Gauges and Diary): live estimated hp from
+ * acceleration + settings mass (logic DynoJudge), blue hp / red torque
+ * curve vs rpm, peak results at the bottom, all-time peak saved in Diary.
+ * Estimate only - labelled משוער, never a real dyno claim. */
+function drawDyno(cv, s) {
+    uiChrome(cv, s, 3); // דיינו, between שעונים (4) and יומן (2) from left
+    const d = s.dyno || {}, data = s.data || {};
+    const all = (s.diary && s.diary.allTime) || {};
+    const peakHp = Math.max(d.peakHp || 0, all.bestDynoHp || 0);
+    const peakHpRpm = (d.peakHp || 0) >= (all.bestDynoHp || 0) ? d.peakHpRpm : all.bestDynoHpRpm;
+    const peakTq = Math.max(d.peakTorqueKgm || 0, all.bestDynoTorqueKgm || 0);
+    const peakTqRpm = (d.peakTorqueKgm || 0) >= (all.bestDynoTorqueKgm || 0) ? d.peakTorqueRpm : all.bestDynoTorqueRpm;
+    const blue = '#1E9BFF', red = '#FF2E3E';
+    const card = (x, w, accent) => uiCard(cv, x, 118, w, 318, accent);
+    // left: live hp
+    card(40, 430, UI.cyan);
+    uiHe(cv, 255, 162, 'כ״ס חי', 30, UI.dim);
+    uiNum(cv, 255, 310, String(Math.round(d.hp || 0)), 150, UI.white);
+    uiHe(cv, 255, 362, 'כ״ס', 34, UI.cyan);
+    uiNum(cv, 255, 410, fmt(data.rpm, 0) + ' rpm · gear ' + fmt(data.gear, 0) + ' · ' + fmt(data.speed, 0) + ' km/h', 25, UI.dim);
+    // centre: graph, blue hp / red torque vs rpm
+    card(500, 600, UI.cyan);
+    uiHe(cv, 800, 150, 'כ״ס ומומנט מול סל״ד', 28, UI.white);
+    const gx = 560, gy = 180, gw = 480, gh = 200;
+    const maxHp = Math.max(800, Math.ceil((peakHp || 0) / 100) * 100);
+    const maxTq = Math.max(120, Math.ceil((peakTq || 0) / 20) * 20);
+    for (let i = 0; i <= 4; i++) {
+        const y = gy + gh - i * gh / 4;
+        cv.line(gx, y, gx + gw, y, 1, alpha(UI.blue, 0.22));
+        uiNum(cv, gx - 12, y + 7, String(Math.round(maxHp * i / 4)), 20, UI.dim, 'right');
+        uiNum(cv, gx + gw + 12, y + 7, String(Math.round(maxTq * i / 4)), 20, red, 'left');
+    }
+    [2000, 4000, 6000, 7200].forEach((r) => {
+        const x = gx + gw * (r - 2000) / 5200;
+        uiNum(cv, x, gy + gh + 30, String(r), 20, UI.dim);
+    });
+    const curve = (d.curve || []).filter((c) => c.rpm >= 2000 && c.rpm <= 7400);
+    const pts = (key, max) => curve.map((c) => [gx + gw * (Math.min(c.rpm, 7200) - 2000) / 5200,
+        gy + gh - gh * Math.min(1, (c[key] || 0) / max)]);
+    if (curve.length > 1) {
+        cv.polyline(pts('torqueKgm', maxTq), 5, alpha(red, 0.35));
+        cv.polyline(pts('torqueKgm', maxTq), 3.5, red);
+        cv.polyline(pts('hp', maxHp), 5, alpha(blue, 0.35));
+        cv.polyline(pts('hp', maxHp), 3.5, blue);
+        const last = curve[curve.length - 1];
+        cv.circle(gx + gw * (Math.min(last.rpm, 7200) - 2000) / 5200,
+            gy + gh - gh * Math.min(1, last.hp / maxHp), 8, blue);
+        cv.circle(gx + gw * (Math.min(last.rpm, 7200) - 2000) / 5200,
+            gy + gh - gh * Math.min(1, last.torqueKgm / maxTq), 8, red);
+    } else {
+        uiHe(cv, 800, 292, 'לחץ פול גז להתחלת מדידה', 28, UI.dim);
+    }
+    cv.line(640, 424, 700, 424, 5, blue); uiHe(cv, 745, 433, 'כ״ס', 24, blue);
+    cv.line(830, 424, 890, 424, 5, red); uiHe(cv, 950, 433, 'מומנט', 24, red);
+    // right: saved peak + mass
+    card(1130, 430, UI.gold);
+    uiHe(cv, 1345, 162, 'שיא שמור', 30, UI.gold);
+    uiNum(cv, 1345, 292, String(Math.round(peakHp || 0)), 130, UI.gold);
+    uiNum(cv, 1345, 340, Math.round(peakHp || 0) + ' hp / ' + fmt(peakHpRpm, 0) + ' rpm', 28, UI.white);
+    const st = s.settings || {};
+    uiNum(cv, 1345, 382, fmt(st.weightKg, 0) + ' + ' + fmt(st.driverFuelKg, 0) + ' kg', 27, UI.dim);
+    uiHe(cv, 1345, 416, 'משקל מההגדרות · משוער', 24, UI.dim);
+    // bottom results: peak hp (blue) + peak torque (red)
+    cv.strokeRoundRect(500, 452, 600, 54, 12, 2.5, blue);
+    uiHe(cv, 1030, 489, 'שיא כ״ס', 27, UI.white, 'right');
+    uiNum(cv, 760, 489, Math.round(peakHp || 0) + ' hp / ' + fmt(peakHpRpm, 0) + ' rpm', 30, blue);
+    cv.strokeRoundRect(40, 452, 430, 54, 12, 2.5, red);
+    uiHe(cv, 430, 489, 'שיא מומנט', 27, UI.white, 'right');
+    uiNum(cv, 190, 489, fmt(peakTq, 0) + ' kgm / ' + fmt(peakTqRpm, 0) + ' rpm', 28, red);
+    uiHe(cv, 1345, 489, d.active ? 'מודד…' : 'לחץ פול גז', 27, d.active ? UI.cyan : UI.dim);
+}
+
 function drawDiary(cv, s) {
     if (s.diarySub === 'settings' || s.settingsPage) { drawSettings(cv, s); return; }
     const a = (s.diary && s.diary.allTime) || {}, ses = (s.diary && s.diary.session) || {};
@@ -1943,8 +2016,8 @@ function drawDiary(cv, s) {
     uiHe(cv, 1556, 477, 'פרופיל רכב', 21, '#A7C1D7', 'right');
     uiNum(cv, 1396, 477, st.model === 'M8' ? 'M8 / F93' : (st.model || 'M8'),
         26, UI.white, 'right');
-    uiHe(cv, 1150, 477, 'מדדים ביומן', 21, '#A7C1D7', 'right');
-    uiNum(cv, 1010, 477, '08', 26, UI.white, 'right');
+    uiHe(cv, 1150, 477, 'שיא דיינו', 21, '#A7C1D7', 'right');
+    uiNum(cv, 1010, 477, fmt(a.bestDynoHp || 0, 0) + ' hp', 26, UI.white, 'right');
     uiHe(cv, 800, 477, 'הנעה', 21, '#A7C1D7', 'right');
     uiHe(cv, 700, 477, st.driveHe || '--', 24, UI.cyan, 'right');
     uiHe(cv, 560, 477, fmtThousands(st.totalMassKg || 0) + ' ק״ג · ' +
@@ -2196,13 +2269,13 @@ function drawFaults(cv, s) {
     num(1408, 40, 'M JUDGE', 35, UI.white);
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
-    const tab = W / 6;
-    ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+    const tab = W / 7;
+    ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
         if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
         he((i + 0.5) * tab, 85, t, 24, i === 0 ? UI.white : UI.dim);
     });
     line(0, 98, W, 98, UI.cyan, 1, 0.45);
-    line(24, 97, 243, 97, UI.cyan, 4);
+    line(24, 97, 205, 97, UI.cyan, 4);
 
     // status buckets by display status
     const kind = (r) => r.statusHe === 'פעיל' ? 0 : r.statusHe === 'מאושר' ? 1
@@ -2385,7 +2458,7 @@ function drawSplash(cv, t, opts) {
     }
 }
 
-const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
+const DRAW = [drawDrift, drawLaunch, drawGauges, drawDyno, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
     // 0.27.0 full screen (app.json "bar": false): state.fullH = H + cv.extra
@@ -2436,9 +2509,9 @@ function registerTargets(cv, state) {
         t(lr.reset, () => a.liveReset(), 'live-reset');
         t(lr.prev, () => a.livePrev(), 'live-prev');
         t(lr.next, () => a.liveNext(), 'live-next');
-    } else if (mode === 3 && state.diarySub !== 'settings' && !state.settingsPage) {
+    } else if (mode === 4 && state.diarySub !== 'settings' && !state.settingsPage) {
         t(settingsRects().open, () => a.diarySettings(), 'diary-settings');
-    } else if (mode === 3) {
+    } else if (mode === 4) {
         const sr = settingsRects();
         t(sr.back, () => a.diaryBack(), 'settings-back');
         t(sr.reset, () => a.settingsReset(), 'settings-reset');
@@ -2447,9 +2520,9 @@ function registerTargets(cv, state) {
             t(r.minus, () => a.adjust(r.key, -1), 'settings-' + r.key + '-minus');
             t(r.plus, () => a.adjust(r.key, 1), 'settings-' + r.key + '-plus');
         });
-    } else if (mode === 4) {
-        t(discoveryRects().button, () => a.discovery(), 'discovery-scan');
     } else if (mode === 5) {
+        t(discoveryRects().button, () => a.discovery(), 'discovery-scan');
+    } else if (mode === 6) {
         const fr = faultsRects();
         const f = state.faults || {};
         if (f.phase === 'running') {

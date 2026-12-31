@@ -1,6 +1,6 @@
 'use strict';
 /**
- * M Judge - six performance modes in one app for BMW M cars on iDrive 7
+ * M Judge - seven performance modes in one app for BMW M cars on iDrive 7
  * (M2/M3/M4/M5/M8, X3 M/X4 M/X5 M/X6 M where the signals exist):
  *   1. Drift Judge   GTA6-style drift screen: estimated angle from lateral
  *                    G + speed, points x multiplier, bonuses, held-steady
@@ -49,7 +49,7 @@ const { DidReader } = require('./kit/dids');
 const view = require('./view');
 
 const W = view.W, H = view.H;
-const BUTTONS = ['BTN_DRIFT', 'BTN_LAUNCH', 'BTN_GAUGES', 'BTN_DIARY', 'BTN_DISCOVERY', 'BTN_FAULTS'];
+const BUTTONS = ['BTN_DRIFT', 'BTN_LAUNCH', 'BTN_GAUGES', 'BTN_DYNO', 'BTN_DIARY', 'BTN_DISCOVERY', 'BTN_FAULTS'];
 
 mgu.run({
     async start(ctx) {
@@ -309,7 +309,7 @@ mgu.run({
         setDiagPolling();   // app opens on Gauges: start PID polling
 
 
-        /* ---------- Signal Discovery (mode 4) + Faults (mode 5) ----------
+        /* ---------- Signal Discovery (mode 5) + Faults (mode 6) ----------
          * Parked, explicit start, read-only, bounded. Discovery uses
          * ReadOnlyDiag (0x22/0x01/0x06 only). Faults need UDS 19 02 /
          * OBD 03+07, which ReadOnlyDiag does not whitelist, so they go
@@ -716,17 +716,17 @@ mgu.run({
          * old Scan/Read-faults bar buttons are gone with the bar. */
         const setMode = (i) => {
             splashDone = true;
-            if (mode !== i && (mode === 4 || mode === 5)) stopScans();
+            if (mode !== i && (mode === 5 || mode === 6)) stopScans();
             mode = i;
             gaugesSub = null;   // any top tab lands on the mode itself
             diarySub = null;
             setDiagPolling();
-            if (i === 4 && discovery.phase !== 'running' && discovery.phase !== 'done') runDiscovery();
-            if (i === 5 && faults.phase !== 'running' && faults.phase !== 'done') runFaults();
+            if (i === 5 && discovery.phase !== 'running' && discovery.phase !== 'done') runDiscovery();
+            if (i === 6 && faults.phase !== 'running' && faults.phase !== 'done') runFaults();
         };
         const setGaugesSub = (sub) => {
             splashDone = true;
-            if (mode !== 2 && (mode === 4 || mode === 5)) stopScans();
+            if (mode !== 2 && (mode === 5 || mode === 6)) stopScans();
             mode = 2;
             gaugesSub = sub;    // switching sub-pages restarts polling below
             setDiagPolling();
@@ -831,10 +831,10 @@ mgu.run({
                     if (inRect(lr.next)) { actions.liveNext(); return; }
                     if (inRect(lr.prev)) { actions.livePrev(); return; }
                 }
-                if (mode === 3 && !diarySub && inRect(view.settingsRects().open)) {
+                if (mode === 4 && !diarySub && inRect(view.settingsRects().open)) {
                     actions.diarySettings(); return;
                 }
-                if (mode === 3 && diarySub === 'settings') {
+                if (mode === 4 && diarySub === 'settings') {
                     const sr = view.settingsRects();
                     if (inRect(sr.back)) { actions.diaryBack(); return; }
                     if (inRect(sr.reset)) { actions.settingsReset(); return; }
@@ -844,8 +844,8 @@ mgu.run({
                         if (inRect(row.minus)) { actions.adjust(row.key, -1); return; }
                     }
                 }
-                if (mode === 4 && inRect(view.discoveryRects().button)) { actions.discovery(); return; }
-                if (mode === 5) {
+                if (mode === 5 && inRect(view.discoveryRects().button)) { actions.discovery(); return; }
+                if (mode === 6) {
                     const fr = view.faultsRects();
                     if (faults.phase === 'running' && inRect(fr.scanStop)) { actions.faults(); return; }
                     const flist = visibleFaults(faults.list);
@@ -890,7 +890,7 @@ mgu.run({
                 const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
                 if (phase === 1) {
                     swipe = null;
-                    if (!splashDone || mode !== 5 || faults.phase === 'running') return false;
+                    if (!splashDone || mode !== 6 || faults.phase === 'running') return false;
                     const flist = visibleFaults(faults.list);
                     const pages = Math.ceil(flist.length / view.FAULTS_PER_PAGE);
                     if (pages < 2) return false;
@@ -954,7 +954,7 @@ mgu.run({
         // loop at 2 fps, so a drop recovers instead of spiralling.
         const frameMs = () => (!splashDone ? 66
             : mode === 0 || mode === 1 ? 66
-            : mode === 2 && (!gaugesSub || gaugesSub === 'live') ? 100 : 200);
+            : mode === 3 || (mode === 2 && (!gaugesSub || gaugesSub === 'live')) ? 100 : 200);
         let lastFrame = 0;
         ctx.loop('MAIN', 2, guard('render', () => {
             const now = Date.now();
@@ -981,7 +981,7 @@ mgu.run({
                     livePage: gaugesSub === 'live', model: model(), fullH,
                     actions,   // view registers every drawn button as a target
                     settings: latest.settings,
-                    data: latest.data, drift: latest.drift, launch: latest.launch,
+                    data: latest.data, drift: latest.drift, launch: latest.launch, dyno: latest.dyno,
                     misfires: latest.misfires,
                     gauges: latest.gauges, live: latest.live, liveUi,
                     diary: latest.diary, discovery, faults,
