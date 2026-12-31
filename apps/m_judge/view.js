@@ -1890,90 +1890,141 @@ function drawSettings(cv, s) {
  * the session figure beside each all-time record; profile strip below
  * with the settings button at the left. */
 
-/* Dyno (0.35.0, between Gauges and Diary): live estimated hp from
- * acceleration + settings mass (logic DynoJudge), blue hp / red torque
- * curve vs rpm, peak results at the bottom, all-time peak saved in Diary.
- * Estimate only - labelled משוער, never a real dyno claim. */
+/* Dyno (0.40.0, owner reference photo 2026-12-31): left card live torque
+ * (red) OVER live hp (blue), big centre graph hp+torque vs yellow rpm,
+ * right card peak power (blue) over peak torque (red), and שמירה /
+ * השוואה buttons below the graph. שמירה saves the current run (curve +
+ * peaks, persisted) and clears the live curve; השוואה overlays the saved
+ * run dashed on the graph. Estimate only - labelled משוער. */
+function dynoRects() {
+    return {
+        save: { x: 352, y: 452, w: 440, h: 54 },
+        compare: { x: 808, y: 452, w: 440, h: 54 },
+    };
+}
 function drawDyno(cv, s) {
-    uiChrome(cv, s, 3); // דיינו, between שעונים (4) and יומן (2) from left
+    uiChrome(cv, s, 3); // דיינו, between שעונים (4) and יומן שיאים (2) from left
     const d = s.dyno || {}, data = s.data || {};
     const all = (s.diary && s.diary.allTime) || {};
+    const saved = d.savedRun || all.dynoSavedRun || null;
     const peakHp = Math.max(d.peakHp || 0, all.bestDynoHp || 0);
     const peakHpRpm = (d.peakHp || 0) >= (all.bestDynoHp || 0) ? d.peakHpRpm : all.bestDynoHpRpm;
     const peakTq = Math.max(d.peakTorqueKgm || 0, all.bestDynoTorqueKgm || 0);
     const peakTqRpm = (d.peakTorqueKgm || 0) >= (all.bestDynoTorqueKgm || 0) ? d.peakTorqueRpm : all.bestDynoTorqueRpm;
     const blue = '#1E9BFF', red = '#FF2E3E', yellow = '#FFD21F';
-    const card = (x, w, accent) => uiCard(cv, x, 118, w, 318, accent);
-    // left: live hp (blue, right) + live torque (red, left)
-    card(40, 430, blue);
-    cv.line(255, 140, 255, 372, 1.5, alpha(UI.cyan, 0.35));
-    uiHe(cv, 362, 162, 'כ״ס חי', 30, blue);
-    uiNum(cv, 362, 302, String(Math.round(d.hp || 0)), 104, blue);
-    uiHe(cv, 362, 352, 'כ״ס', 32, blue);
-    uiHe(cv, 147, 162, 'מומנט חי', 30, red);
-    uiNum(cv, 147, 302, fmt(d.torqueKgm || 0, 0), 104, red);
-    uiHe(cv, 147, 352, 'קג״מ', 32, red);
-    uiHe(cv, 455, 410, 'סל״ד', 25, yellow, 'right');
-    uiNum(cv, 385, 410, fmt(data.rpm, 0), 27, yellow, 'right');
-    uiNum(cv, 60, 410, 'gear ' + fmt(data.gear, 0) + ' · ' + fmt(data.speed, 0) + ' km/h', 25, UI.dim, 'left');
-    // centre: graph, blue hp / red torque vs rpm
-    card(500, 600, UI.cyan);
-    uiHe(cv, 800, 150, 'כ״ס ומומנט מול סל״ד', 28, UI.white);
-    const gx = 560, gy = 180, gw = 480, gh = 200;
-    const maxHp = Math.max(800, Math.ceil((peakHp || 0) / 100) * 100);
-    const maxTq = Math.max(120, Math.ceil((peakTq || 0) / 20) * 20);
-    for (let i = 0; i <= 4; i++) {
-        const y = gy + gh - i * gh / 4;
-        cv.line(gx, y, gx + gw, y, 1, alpha(UI.blue, 0.22));
-        uiNum(cv, gx - 12, y + 7, String(Math.round(maxHp * i / 4)), 20, blue, 'right');
-        uiNum(cv, gx + gw + 12, y + 7, String(Math.round(maxTq * i / 4)), 20, red, 'left');
+    const card = (x, w, accent) => uiCard(cv, x, 118, w, 322, accent);
+    // left: live torque (red) over live hp (blue), speed at the bottom
+    card(36, 300, blue);
+    uiHe(cv, 186, 148, 'מומנט חי', 29, red);
+    uiNum(cv, 186, 214, fmt(d.torqueKgm || 0, 0), 84, red);
+    uiHe(cv, 186, 244, 'קג״מ', 27, red);
+    cv.line(66, 258, 306, 258, 1.5, alpha(UI.cyan, 0.35));
+    uiHe(cv, 186, 284, 'כ״ס חי', 29, blue);
+    uiNum(cv, 186, 350, String(Math.round(d.hp || 0)), 84, blue);
+    uiHe(cv, 186, 380, 'כ״ס', 27, blue);
+    cv.line(66, 394, 306, 394, 1.5, alpha(UI.cyan, 0.35));
+    uiNum(cv, 186, 424, fmt(data.speed, 0) + ' km/h', 26, UI.white);
+    // centre: big graph, blue hp (left axis) / red torque (right axis)
+    card(352, 896, UI.cyan);
+    uiHe(cv, 800, 150, 'כ״ס ומומנט מול סל״ד', 30, UI.white);
+    const gx = 472, gy = 172, gw = 656, gh = 218;
+    const maxHp = Math.max(1000, Math.ceil((peakHp || 0) / 100) * 100);
+    const maxTq = Math.max(150, Math.ceil((peakTq || 0) / 15) * 15);
+    for (let i = 0; i <= 10; i++) {
+        const y = gy + gh - i * gh / 10;
+        cv.line(gx, y, gx + gw, y, 1, alpha(UI.blue, i === 0 ? 0.55 : 0.20));
+        uiNum(cv, gx - 14, y + 7, String(Math.round(maxHp * i / 10)), 20, blue, 'right');
+        uiNum(cv, gx + gw + 14, y + 7, String(Math.round(maxTq * i / 10)), 20, red, 'left');
     }
-    [2000, 4000, 6000, 7200].forEach((r) => {
+    cv.line(gx, gy, gx, gy + gh, 1.5, alpha(UI.white, 0.45));
+    cv.line(gx + gw, gy, gx + gw, gy + gh, 1.5, alpha(UI.white, 0.45));
+    [2000, 3000, 4000, 5000, 6000, 7200].forEach((r) => {
         const x = gx + gw * (r - 2000) / 5200;
-        uiNum(cv, x, gy + gh + 30, String(r), 20, yellow);
+        uiNum(cv, x, gy + gh + 30, String(r), 21, yellow);
     });
+    uiHe(cv, 800, gy + gh + 30, 'סל״ד', 21, yellow);
+    const pts = (curve, key, max) => (curve || [])
+        .filter((c) => c.rpm >= 2000 && c.rpm <= 7400)
+        .map((c) => [gx + gw * (Math.min(c.rpm, 7200) - 2000) / 5200,
+            gy + gh - gh * Math.max(0, Math.min(1, (c[key] || 0) / max))]);
+    const dashed = (points, col) => {
+        for (let i = 1; i < points.length; i++) {
+            const a = points[i - 1], b = points[i];
+            const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+            for (let t = 0; t < len; t += 18) {
+                const t2 = Math.min(len, t + 10);
+                cv.line(a[0] + (b[0] - a[0]) * t / len, a[1] + (b[1] - a[1]) * t / len,
+                    a[0] + (b[0] - a[0]) * t2 / len, a[1] + (b[1] - a[1]) * t2 / len,
+                    3, alpha(col, 0.75));
+            }
+        }
+    };
+    const marker = (curve, key, max, col) => {
+        const list = (curve || []).filter((c) => c.rpm >= 2000 && c.rpm <= 7400);
+        if (!list.length) return;
+        let best = list[0];
+        list.forEach((c) => { if ((c[key] || 0) > (best[key] || 0)) best = c; });
+        const x = gx + gw * (Math.min(best.rpm, 7200) - 2000) / 5200;
+        const y = gy + gh - gh * Math.max(0, Math.min(1, (best[key] || 0) / max));
+        cv.circle(x, y, 8, UI.white);
+        cv.circle(x, y, 5, col);
+    };
+    // saved run first (dashed), current run solid over it
+    if (d.compareOn && saved && saved.curve && saved.curve.length > 1) {
+        dashed(pts(saved.curve, 'torqueKgm', maxTq), red);
+        dashed(pts(saved.curve, 'hp', maxHp), blue);
+    }
     const curve = (d.curve || []).filter((c) => c.rpm >= 2000 && c.rpm <= 7400);
-    const pts = (key, max) => curve.map((c) => [gx + gw * (Math.min(c.rpm, 7200) - 2000) / 5200,
-        gy + gh - gh * Math.min(1, (c[key] || 0) / max)]);
     if (curve.length > 1) {
-        cv.polyline(pts('torqueKgm', maxTq), 5, alpha(red, 0.35));
-        cv.polyline(pts('torqueKgm', maxTq), 3.5, red);
-        cv.polyline(pts('hp', maxHp), 5, alpha(blue, 0.35));
-        cv.polyline(pts('hp', maxHp), 3.5, blue);
-        const last = curve[curve.length - 1];
-        cv.circle(gx + gw * (Math.min(last.rpm, 7200) - 2000) / 5200,
-            gy + gh - gh * Math.min(1, last.hp / maxHp), 8, blue);
-        cv.circle(gx + gw * (Math.min(last.rpm, 7200) - 2000) / 5200,
-            gy + gh - gh * Math.min(1, last.torqueKgm / maxTq), 8, red);
-    } else {
+        cv.polyline(pts(curve, 'torqueKgm', maxTq), 6, alpha(red, 0.30));
+        cv.polyline(pts(curve, 'torqueKgm', maxTq), 4, red);
+        cv.polyline(pts(curve, 'hp', maxHp), 6, alpha(blue, 0.30));
+        cv.polyline(pts(curve, 'hp', maxHp), 4, blue);
+        marker(curve, 'hp', maxHp, blue);
+        marker(curve, 'torqueKgm', maxTq, red);
+    } else if (!(d.compareOn && saved)) {
         uiHe(cv, 800, 292, 'לחץ פול גז להתחלת מדידה', 28, UI.dim);
     }
-    cv.line(640, 424, 700, 424, 5, blue); uiHe(cv, 745, 433, 'כ״ס', 24, blue);
-    cv.line(830, 424, 890, 424, 5, red); uiHe(cv, 950, 433, 'מומנט', 24, red);
-    // right: saved peaks - hp (blue, right) + torque (red, left) + mass
-    card(1130, 430, blue);
-    cv.line(1345, 140, 1345, 372, 1.5, alpha(UI.cyan, 0.35));
-    uiHe(cv, 1452, 162, 'שיא כ״ס שמור', 25, blue);
-    uiNum(cv, 1452, 292, String(Math.round(peakHp || 0)), 104, blue);
-    uiHe(cv, 1452, 338, 'כ״ס', 30, blue);
-    uiNum(cv, 1452, 372, fmt(peakHpRpm, 0) + ' rpm', 24, yellow);
-    uiHe(cv, 1238, 162, 'שיא מומנט שמור', 25, red);
-    uiNum(cv, 1238, 292, fmt(peakTq, 0), 104, red);
-    uiHe(cv, 1238, 338, 'קג״מ', 30, red);
-    uiNum(cv, 1238, 372, fmt(peakTqRpm, 0) + ' rpm', 24, yellow);
-    const st = s.settings || {};
-    uiNum(cv, 1345, 402, fmt(st.weightKg, 0) + ' + ' + fmt(st.driverFuelKg, 0) + ' kg', 24, UI.dim);
-    uiHe(cv, 1345, 426, 'משקל מההגדרות · משוער', 20, UI.dim);
-    // bottom results: peak hp (blue) + peak torque (red)
-    cv.strokeRoundRect(500, 452, 600, 54, 12, 2.5, blue);
-    uiHe(cv, 1030, 489, 'שיא כ״ס', 27, blue, 'right');
-    uiNum(cv, 700, 489, Math.round(peakHp || 0) + ' hp', 30, blue, 'right');
-    uiNum(cv, 715, 489, fmt(peakHpRpm, 0) + ' rpm', 30, yellow, 'left');
-    cv.strokeRoundRect(40, 452, 430, 54, 12, 2.5, red);
-    uiHe(cv, 430, 489, 'שיא מומנט', 27, red, 'right');
-    uiNum(cv, 180, 489, fmt(peakTq, 0) + ' kgm', 28, red, 'right');
-    uiNum(cv, 195, 489, fmt(peakTqRpm, 0) + ' rpm', 28, yellow, 'left');
-    uiHe(cv, 1345, 489, d.active ? 'מודד…' : 'לחץ פול גז', 27, d.active ? UI.cyan : UI.dim);
+    // right: peak power (blue) over peak torque (red), rpm yellow
+    card(1264, 300, blue);
+    uiHe(cv, 1414, 148, 'שיא הספק', 29, UI.white);
+    uiNum(cv, 1414, 218, String(Math.round(peakHp || 0)), 86, blue);
+    uiHe(cv, 1414, 248, 'כ״ס', 27, blue);
+    uiHe(cv, 1496, 274, 'סל״ד', 22, yellow, 'right');
+    uiNum(cv, 1442, 274, fmt(peakHpRpm, 0), 25, yellow, 'right');
+    cv.line(1294, 288, 1534, 288, 1.5, alpha(UI.cyan, 0.35));
+    uiHe(cv, 1414, 314, 'שיא מומנט', 29, UI.white);
+    uiNum(cv, 1414, 382, fmt(peakTq, 0), 80, red);
+    uiHe(cv, 1414, 408, 'קג״מ', 26, red);
+    uiHe(cv, 1496, 432, 'סל״ד', 21, yellow, 'right');
+    uiNum(cv, 1442, 432, fmt(peakTqRpm, 0), 24, yellow, 'right');
+    // bottom: שמירה (filled blue) + השוואה (outline, lit when active)
+    const rects = dynoRects();
+    const save = rects.save, cmp = rects.compare;
+    cv.roundRect(save.x, save.y, save.w, save.h, 12, d.canSave ? '#1E9BFF' : '#155E8A');
+    // floppy icon
+    const fx = save.x + save.w / 2 + 92, fy = save.y + 14;
+    cv.strokeRoundRect(fx, fy, 26, 26, 3, 2.5, UI.white);
+    cv.fillRect(fx + 5, fy, 13, 9, UI.white);
+    cv.fillRect(fx + 5, fy + 16, 16, 10, alpha(UI.white, 0.85));
+    uiHe(cv, save.x + save.w / 2 - 18, save.y + 38, 'שמירה', 30, UI.white);
+    const cmpOn = !!d.compareOn;
+    cv.roundRect(cmp.x, cmp.y, cmp.w, cmp.h, 12, cmpOn ? '#0B3A5C' : '#07111D');
+    cv.strokeRoundRect(cmp.x, cmp.y, cmp.w, cmp.h, 12, 2, cmpOn ? UI.cyan : alpha(UI.white, 0.65));
+    // bar-chart icon
+    const bx = cmp.x + cmp.w / 2 + 92, by = cmp.y + 38;
+    [10, 18, 26].forEach((h, i) => cv.fillRect(bx + i * 11, by - h, 7, h, UI.white));
+    uiHe(cv, cmp.x + cmp.w / 2 - 18, cmp.y + 38, 'השוואה', 30, UI.white);
+    // status pill under the live card: demo / estimate / action feedback
+    const ui = s.dynoUi || {};
+    const note = ui.message || (data.demo ? 'הדגמה' : 'משוער');
+    const noteW = Math.max(92, note.length * 15 + 28);
+    cv.strokeRoundRect(36, 462, noteW, 36, 8, 1.5, alpha(UI.white, 0.55));
+    uiHe(cv, 36 + noteW / 2, 488, note, 20, UI.white);
+    if (saved && !ui.message) {
+        uiHe(cv, 1414, 488, cmpOn ? 'ריצה קודמת בגרף' : 'יש ריצה שמורה', 21,
+            cmpOn ? UI.cyan : UI.dim);
+    }
 }
 
 function drawDiary(cv, s) {
@@ -2523,6 +2574,10 @@ function registerTargets(cv, state) {
         t(lr.reset, () => a.liveReset(), 'live-reset');
         t(lr.prev, () => a.livePrev(), 'live-prev');
         t(lr.next, () => a.liveNext(), 'live-next');
+    } else if (mode === 3) {
+        const dr = dynoRects();
+        t(dr.save, () => a.dynoSave(), 'dyno-save');
+        t(dr.compare, () => a.dynoCompare(), 'dyno-compare');
     } else if (mode === 4 && state.diarySub !== 'settings' && !state.settingsPage) {
         t(settingsRects().open, () => a.diarySettings(), 'diary-settings');
     } else if (mode === 4) {
@@ -2570,4 +2625,4 @@ function registerTargets(cv, state) {
     }
 }
 
-module.exports = { draw, drawSplash, preloadImage, preloadImagesSync, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, FAULTS_PER_PAGE, MODES, W, H };
+module.exports = { draw, drawSplash, preloadImage, preloadImagesSync, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, dynoRects, FAULTS_PER_PAGE, MODES, W, H };

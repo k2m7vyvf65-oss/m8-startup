@@ -748,6 +748,8 @@ class DynoJudge {
         this.peakHp = 0; this.peakHpRpm = 0;
         this.peakTorqueKgm = 0; this.peakTorqueRpm = 0;
         this.curve = {}; // rpm bin (200) -> {rpm,hp,torqueKgm}
+        this.savedRun = null; // last run saved with שמירה (persisted via Diary)
+        this.compareOn = false; // השוואה: overlay savedRun dashed on the graph
     }
     setMass(kg) { const v = num(kg); this.massKg = v !== null && v > 0 ? v : null; }
     feed(d, t) {
@@ -783,14 +785,62 @@ class DynoJudge {
         return changed ? { hp: this.peakHp, hpRpm: this.peakHpRpm,
             torqueKgm: this.peakTorqueKgm, torqueRpm: this.peakTorqueRpm } : null;
     }
+    curveList() {
+        return Object.keys(this.curve).map((k) => this.curve[k]).sort((a, b) => a.rpm - b.rpm);
+    }
+    /* שמירה (0.40.0): snapshot the current run (curve + peaks) as the saved
+     * run, then clear the live curve/peaks so the next pull draws a fresh
+     * solid curve over the saved dashed one. Returns the run, or null when
+     * there is not enough of a pull to save. */
+    saveRun(now) {
+        const curve = this.curveList();
+        if (curve.length < 3 || this.peakHp <= 0) return null;
+        this.savedRun = {
+            savedAt: now || Date.now(),
+            peakHp: Math.round(this.peakHp), peakHpRpm: Math.round(this.peakHpRpm),
+            peakTorqueKgm: Math.round(this.peakTorqueKgm * 10) / 10,
+            peakTorqueRpm: Math.round(this.peakTorqueRpm),
+            curve: curve.map((c) => ({ rpm: Math.round(c.rpm),
+                hp: Math.round(c.hp), torqueKgm: Math.round(c.torqueKgm * 10) / 10 })),
+        };
+        this.curve = {}; this.peakHp = 0; this.peakHpRpm = 0;
+        this.peakTorqueKgm = 0; this.peakTorqueRpm = 0;
+        this.hp = 0; this.torqueKgm = 0; this.active = false;
+        return this.savedRun;
+    }
+    /* השוואה: toggle the saved-run overlay. False when nothing is saved. */
+    toggleCompare() {
+        if (!this.savedRun) { this.compareOn = false; return false; }
+        this.compareOn = !this.compareOn;
+        return true;
+    }
     snapshot() {
         return { hp: Math.round(this.hp), torqueKgm: Math.round(this.torqueKgm * 10) / 10,
             active: this.active, accel: this.accel, massKg: this.massKg,
             peakHp: Math.round(this.peakHp), peakHpRpm: Math.round(this.peakHpRpm),
             peakTorqueKgm: Math.round(this.peakTorqueKgm * 10) / 10,
             peakTorqueRpm: Math.round(this.peakTorqueRpm),
-            curve: Object.keys(this.curve).map((k) => this.curve[k]).sort((a, b) => a.rpm - b.rpm) };
+            curve: this.curveList(),
+            savedRun: this.savedRun, compareOn: this.compareOn,
+            canSave: this.curveList().length >= 3 && this.peakHp > 0 };
     }
+}
+
+/* Validate a saved dyno run read back from the records file (0.40.0):
+ * numbers only, bounded curve, anything malformed -> null. */
+function normalizeDynoRun(run) {
+    if (!run || !Array.isArray(run.curve)) return null;
+    const curve = run.curve.filter((c) => c && isFinite(c.rpm) && isFinite(c.hp) &&
+        isFinite(c.torqueKgm) && c.rpm >= 1000 && c.rpm <= 10000)
+        .slice(0, 40).map((c) => ({ rpm: Math.round(c.rpm),
+            hp: Math.round(c.hp), torqueKgm: Math.round(c.torqueKgm * 10) / 10 }))
+        .sort((a, b) => a.rpm - b.rpm);
+    if (curve.length < 3) return null;
+    const n = (v) => (isFinite(v) ? Math.round(v) : 0);
+    return { savedAt: isFinite(run.savedAt) ? run.savedAt : 0,
+        peakHp: n(run.peakHp), peakHpRpm: n(run.peakHpRpm),
+        peakTorqueKgm: isFinite(run.peakTorqueKgm) ? Math.round(run.peakTorqueKgm * 10) / 10 : 0,
+        peakTorqueRpm: n(run.peakTorqueRpm), curve };
 }
 
 /* ---------------- M Diary ---------------- */
@@ -799,11 +849,13 @@ const emptyRecords = () => ({
     best0100: null, best100200: null, bestDriftScore: 0, bestDriftStars: 0,
     maxSpeed: 0, maxGLat: 0, maxGLong: 0, maxRpm: 0,
     bestDynoHp: 0, bestDynoHpRpm: 0, bestDynoTorqueKgm: 0, bestDynoTorqueRpm: 0,
+    dynoSavedRun: null, // last שמירה run (0.40.0), for השוואה overlay
 });
 
 class Diary {
     constructor(saved) {
         this.allTime = Object.assign(emptyRecords(), saved || {});
+        this.allTime.dynoSavedRun = normalizeDynoRun(this.allTime.dynoSavedRun);
         this.session = emptyRecords();
         this.dirty = false; // allTime changed since last save
     }
@@ -838,6 +890,11 @@ class Diary {
             if (hp > rec.bestDynoHp) { rec.bestDynoHp = hp; rec.bestDynoHpRpm = hpRpm || 0; if (all) this.dirty = true; }
             if (torqueKgm > rec.bestDynoTorqueKgm) { rec.bestDynoTorqueKgm = torqueKgm; rec.bestDynoTorqueRpm = torqueRpm || 0; if (all) this.dirty = true; }
         });
+    }
+    noteDynoRun(run) {
+        this.allTime.dynoSavedRun = normalizeDynoRun(run);
+        if (this.allTime.dynoSavedRun) this.dirty = true;
+        return this.allTime.dynoSavedRun;
     }
     noteDrift(score, stars) {
         this._raise(this.session, 'bestDriftScore', score, false);
@@ -1550,6 +1607,7 @@ class Judge {
         this.launch = new LaunchJudge();
         this.dyno = new DynoJudge();
         this.diary = new Diary(savedRecords);
+        this.dyno.savedRun = this.diary.allTime.dynoSavedRun;
         // launch שיא קודם = all-time diary best before this session's runs
         this.launch.best.t0100 = this.diary.allTime.best0100;
         this.launch.best.t100200 = this.diary.allTime.best100200;
@@ -1572,6 +1630,14 @@ class Judge {
         this.dyno.setMass(settingsState(this.settings).totalMassKg);
         return settingsState(this.settings);
     }
+    /* שמירה button: save current dyno run + persist via Diary records. */
+    saveDynoRun(now) {
+        const run = this.dyno.saveRun(now);
+        if (run) this.diary.noteDynoRun(run);
+        return run;
+    }
+    /* השוואה button: overlay the saved run on the graph (toggle). */
+    toggleDynoCompare() { return this.dyno.toggleCompare(); }
     feed(d, t) {
         this.data = d || {};
         const finishedDrift = this.drift.feed(this.data, t);
@@ -1630,7 +1696,7 @@ module.exports = {
     misfireState, demoMisfires,
     gaugeState, TRACK_PIDS, trackLevel,
     pidIat, pidBoostBar, pidRailBar, pidLambda, demoTrackData,
-    Diary, Judge, DynoJudge, emptyRecords,
+    Diary, Judge, DynoJudge, emptyRecords, normalizeDynoRun,
     DISCOVERY_CAP, DISCOVERY_PIDS, DISCOVERY_BITMAPS, DISCOVERY_TARGETS,
     decodeSupportedPids, discoveryWorstCase, parkedCheck,
     decodeDiscoveryPid, discoveryRows, discoverySummaryCode, demoDiscoveryRows, hex2,

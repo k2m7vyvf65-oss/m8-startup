@@ -745,6 +745,21 @@ mgu.run({
             liveReset: guard('actLiveReset', () => judge.liveData.resetMinMax()),
             liveNext: guard('actLiveNext', () => { liveUi.page = Math.min(livePages() - 1, liveUi.page + 1); }),
             livePrev: guard('actLivePrev', () => { liveUi.page = Math.max(0, liveUi.page - 1); }),
+            // 0.40.0 dyno שמירה/השוואה: save persists the run in the
+            // records file; compare overlays it dashed on the graph.
+            dynoSave: guard('actDynoSave', () => {
+                const run = judge.saveDynoRun(Date.now());
+                dynoUi.message = run ? 'הריצה נשמרה' : 'אין ריצה לשמירה';
+                dynoUi.until = Date.now() + 3500;
+                if (run) saveRecords(true);
+            }),
+            dynoCompare: guard('actDynoCompare', () => {
+                const okCompare = judge.toggleDynoCompare();
+                dynoUi.message = okCompare
+                    ? (judge.dyno.compareOn ? 'מציג ריצה קודמת' : 'השוואה כבויה')
+                    : 'אין ריצה שמורה';
+                dynoUi.until = Date.now() + 3500;
+            }),
             diarySettings: guard('actDiarySettings', () => { diarySub = 'settings'; }),
             diaryBack: guard('actDiaryBack', () => { diarySub = null; }),
             settingsReset: guard('actSettingsReset', () =>
@@ -830,6 +845,11 @@ mgu.run({
                     if (inRect(lr.reset)) { actions.liveReset(); return; }
                     if (inRect(lr.next)) { actions.liveNext(); return; }
                     if (inRect(lr.prev)) { actions.livePrev(); return; }
+                }
+                if (mode === 3) {
+                    const dr = view.dynoRects();
+                    if (inRect(dr.save)) { actions.dynoSave(); return; }
+                    if (inRect(dr.compare)) { actions.dynoCompare(); return; }
                 }
                 if (mode === 4 && !diarySub && inRect(view.settingsRects().open)) {
                     actions.diarySettings(); return;
@@ -985,6 +1005,7 @@ mgu.run({
                     misfires: latest.misfires,
                     gauges: latest.gauges, live: latest.live, liveUi,
                     diary: latest.diary, discovery, faults,
+                    dynoUi: { message: now < dynoUi.until ? dynoUi.message : '' },
                 });
             }
             const p = ui.image('MAIN_GFX', cv);
