@@ -97,7 +97,7 @@ const drawRingImage = (cv, x, y, w, h) => drawImage(cv, 'ringimage', x, y, w, h)
 const drawRearImage = (cv, x, y, w, h) => drawImage(cv, 'rearimage', x, y, w, h);
 const drawFrontImage = (cv, x, y, w, h) => drawImage(cv, 'frontimage', x, y, w, h);
 
-const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'דיינו', 'יומן', 'גילוי', 'תקלות'];
+const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'דיינו', 'יומן שיאים', 'גילוי', 'סריקת תקלות'];
 const C = {
     // Vice City palette
     sky: [[0, '#05070d'], [0.5, '#04060b'], [1, '#020308']],
@@ -848,7 +848,7 @@ function drawDrift(cv, s) {
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
     const tab = W / 7;
-    ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+    ['סריקת תקלות', 'גילוי', 'יומן שיאים', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
         if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
         he((i + 0.5) * tab, 85, t, 24, i === 6 ? UI.white : UI.dim);
     });
@@ -1063,7 +1063,7 @@ function drawLaunch(cv, s) {
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
     const tab = W / 7;
-    ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+    ['סריקת תקלות', 'גילוי', 'יומן שיאים', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
         if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
         he((i + 0.5) * tab, 85, t, 24, i === 5 ? UI.white : UI.dim);
     });
@@ -1488,7 +1488,7 @@ function uiChrome(cv, s, activeFromLeft) {
     uiStripes(cv, 1526, 15);
     cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
     const tab = W / 7;
-    ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+    ['סריקת תקלות', 'גילוי', 'יומן שיאים', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
         if (i) cv.line(i * tab, 65, i * tab, 88, 1, alpha(UI.blue, 0.52));
         uiHe(cv, (i + 0.5) * tab, 85, t, 24, i === activeFromLeft ? UI.white : UI.dim);
     });
@@ -1588,7 +1588,7 @@ function drawGauges(cv, s) {
     uiNum(cv, 1408, 40, 'M JUDGE', 35, UI.white);
     uiStripes(cv, 1526, 15);
     cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
-    const tabs = ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'], tab = W / 6;
+    const tabs = ['סריקת תקלות', 'גילוי', 'יומן שיאים', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'], tab = W / 7;
     tabs.forEach((t, i) => {
         if (i) cv.line(i * tab, 65, i * tab, 88, 1, alpha(UI.blue, 0.52));
         uiHe(cv, (i + 0.5) * tab, 85, t, 24, i === 4 ? UI.white : UI.dim);
@@ -1853,8 +1853,8 @@ function drawSettings(cv, s) {
     const st = s.settings || {};
     const rects = settingsRects();
     uiChrome(cv, s, 2);
-    subTitle(cv, 'הגדרות יומן', 'פרופיל רכב');
-    backButton(cv, rects.back, 'חזרה ליומן');
+    subTitle(cv, 'הגדרות יומן שיאים', 'פרופיל רכב');
+    backButton(cv, rects.back, 'חזרה ליומן שיאים');
     cv.roundRect(rects.reset.x, rects.reset.y, rects.reset.w, rects.reset.h, 10, '#1A0E16');
     cv.strokeRoundRect(rects.reset.x, rects.reset.y, rects.reset.w, rects.reset.h, 10, 1.8,
         alpha('#FF617A', 0.8));
@@ -2284,7 +2284,7 @@ function drawFaults(cv, s) {
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
     const tab = W / 7;
-    ['תקלות', 'גילוי', 'יומן', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+    ['סריקת תקלות', 'גילוי', 'יומן שיאים', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
         if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
         he((i + 0.5) * tab, 85, t, 24, i === 0 ? UI.white : UI.dim);
     });
