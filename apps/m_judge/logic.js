@@ -961,6 +961,20 @@ function parseObdDtcs(bytes, sid) {
     return out;
 }
 
+/**
+ * Fault-scan outcome -> phase + clear Hebrew status (0.27.0). A scan that
+ * found no units, or whose units none answered, is a failure with a reason
+ * and a next step - never "done, no faults". Partial scans say how many
+ * units answered. Read-only either way; nothing here clears anything.
+ */
+function faultOutcome(units, scanned) {
+    const u = Math.max(0, units | 0), s = Math.max(0, Math.min(u, scanned | 0));
+    if (!u) return { phase: 'stopped', message: 'לא נמצאו יחידות בקרה · בדוק סוויץ׳ דלוק ונסה שוב' };
+    if (!s) return { phase: 'stopped', message: 'אף יחידה לא ענתה · בדוק סוויץ׳/מנוע דלוק ונסה שוב' };
+    if (s < u) return { phase: 'done', message: 'נסרקו ' + s + ' מתוך ' + u + ' יחידות · ' + (u - s) + ' לא ענו' };
+    return { phase: 'done', message: '' };
+}
+
 /** Plausible demo faults (tagged הדגמה in the UI, never saved as real). */
 function demoFaults() {
     return [
@@ -1339,7 +1353,7 @@ module.exports = {
     DISCOVERY_CAP, DISCOVERY_PIDS, DISCOVERY_BITMAPS, DISCOVERY_TARGETS,
     decodeSupportedPids, discoveryWorstCase, parkedCheck,
     decodeDiscoveryPid, discoveryRows, discoverySummaryCode, demoDiscoveryRows, hex2,
-    faultRequestAllowed, formatDtc, dtcStatusHe, parseDtcReport, parseObdDtcs, demoFaults,
+    faultRequestAllowed, formatDtc, dtcStatusHe, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
     LIVE_GROUPS, LIVE_PER_PAGE, LIVE_SIGNALS, LIVE_PIDS, LIVE_FAST, LIVE_POLL_ORDER,
     decodeLivePid, liveRowsForGroup, livePage, LiveData, demoLiveValues, demoLiveState,
 };

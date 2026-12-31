@@ -1230,12 +1230,14 @@ function gaugesRects() {
         live: { x: 672, y: 430, w: 256, h: 76 },
         selection: { x: 404, y: 430, w: 256, h: 76 },
         // selectable gauge slots (tap cycles the signal)
+        // y 108: below the tab row (60..106) so slot targets never overlap
+        // tab targets (0.27.0); the gauge art itself is unchanged
         slots: [
-            { x: 408, y: 100, w: 384, h: 122 },   // top-left
-            { x: 808, y: 100, w: 384, h: 122 },   // top-right
-            { x: 12, y: 100, w: 372, h: 204 },    // left arc
+            { x: 408, y: 108, w: 384, h: 114 },   // top-left
+            { x: 808, y: 108, w: 384, h: 114 },   // top-right
+            { x: 12, y: 108, w: 372, h: 196 },    // left arc
             { x: 12, y: 306, w: 372, h: 158 },    // left lower
-            { x: 1216, y: 100, w: 372, h: 204 },  // right arc
+            { x: 1216, y: 108, w: 372, h: 196 },  // right arc
             { x: 1216, y: 306, w: 372, h: 158 },  // right lower
         ],
         back: { x: 24, y: 112, w: 300, h: 48 },
@@ -2215,15 +2217,18 @@ function drawFaults(cv, s) {
     if (totalUnits) unit += ' / ' + totalUnits;
     field(499, 151, unit, 22, 12, UI.cyan);
     he(642, 151, 'יחידות בקרה', 21, dim2);
-    const status = f.phase === 'refused' ? 'עצור את הרכב כדי לקרוא'
+    // 0.27.0: f.message is the clear Hebrew status from main.js (no link /
+    // asleep / moving / no units / no answer / partial) - show it as-is
+    const status = f.message ? f.message
+        : f.phase === 'refused' ? 'עצור את הרכב כדי לקרוא'
         : f.phase === 'confirm' ? 'לחץ שוב לאישור חניה'
         : running ? (f.step || 'סורק יחידות')
         : partial ? 'סריקה חלקית'
         : done ? 'סריקה הושלמה'
         : f.phase === 'stopped' ? (f.step || 'הסריקה נכשלה') : 'טרם נסרק';
     const hue = done && !partial ? lime : running ? UI.cyan
-        : partial || f.phase === 'stopped' || f.phase === 'refused' ? UI.gold : dim2;
-    he(998, 151, status, 21, hue);
+        : partial || f.phase === 'stopped' || f.phase === 'refused' || f.phase === 'confirm' ? UI.gold : dim2;
+    he(998, 151, status, status.length > 34 ? 17 : 21, hue);
     cv.roundRect(1096, 137, 10, 10, 5, hue);
     line(426, 173, 1566, 173, UI.blue, 1, 0.25);
     if (running) {
@@ -2255,8 +2260,9 @@ function drawFaults(cv, s) {
     } else {
         he(995, 334, done ? 'לא נמצאו תקלות ביחידות שנסרקו'
             : running ? 'ממתין לסיום הסריקה'
-            : f.phase === 'stopped' ? 'לא התקבלו תוצאות סריקה'
-            : 'לחץ על קרא תקלות כדי להתחיל', 26, dim2);
+            : f.message ? f.message
+            : f.phase === 'stopped' ? 'לא התקבלו תוצאות סריקה · נסה שוב'
+            : 'הקריאה מתחילה בכניסה למסך', 24, dim2);
     }
     line(426, 459, 1566, 459, UI.blue, 1, 0.25);
     if (pages > 1) {
@@ -2289,16 +2295,20 @@ function drawFaults(cv, s) {
  * tap / mode button skips. t = 0..1, opts = { model, demo }. */
 function drawSplash(cv, t, opts) {
     const o = typeof opts === 'string' ? { model: opts } : (opts || {});
+    // 0.27.0 full screen: fullH = H + cv.extra (main.js reads extra every
+    // frame, splash included, so the placement never jumps); the backdrop
+    // fills to the screen's bottom, the content stays where it was.
+    const fullH = o.fullH > H ? o.fullH : H;
     const clamp01 = (v) => Math.max(0, Math.min(1, v));
     const ease = (v) => { v = clamp01(v); return 1 - Math.pow(1 - v, 3); };
-    cv.fillRect(0, 0, W, H, UI.bg);
+    cv.fillRect(0, 0, W, fullH, UI.bg);
     // diagonal M bands behind the car + floor grid
     ['#0562c2', '#1b3caa', '#b31b53'].forEach((c, i) => {
         const x = 760 + i * 150;
-        cv.fill([[x, 0], [x + 110, 0], [x - 190, H], [x - 300, H]], alpha(c, 0.16));
+        cv.fill([[x, 0], [x + 110, 0], [x - 190, fullH], [x - 300, fullH]], alpha(c, 0.16));
     });
     for (let i = 0; i <= 24; i++)
-        cv.line(i * (W / 24), 448, 800 + (i * (W / 24) - 800) * 1.6, H, 1, alpha('#116BBF', 0.13));
+        cv.line(i * (W / 24), 448, 800 + (i * (W / 24) - 800) * 1.6, fullH, 1, alpha('#116BBF', 0.13));
     for (let i = 0; i < 5; i++)
         cv.line(0, 440 + i * i * 4.4, W, 440 + i * i * 4.4, 1, alpha('#147ACA', 0.13));
     // front car slides in from the right
@@ -2343,8 +2353,81 @@ function drawSplash(cv, t, opts) {
 const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
+    // 0.27.0 full screen (app.json "bar": false): state.fullH = H + cv.extra
+    // from main.js, read every frame so display.js keeps one stable oy.
+    // Fill the strip below the 520 px page with the screens' own bottom
+    // colour first; every screen then draws its 1600x520 content unchanged
+    // on top - nothing moves or rescales between frames.
+    const fullH = state.fullH > H ? state.fullH : H;
+    if (fullH > H) cv.gradientRect(0, H, W, fullH - H, [[0, UI.bg], [1, '#01030A']]);
     // every screen draws its own owner-spec chrome (0.26.0)
     DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);
+    registerTargets(cv, state);
+}
+
+/* 0.27.0: EVERY drawn tab/button/gauge is a page target at its exact
+ * drawn rect, so touch and the iDrive controller press what is seen -
+ * no dead areas, no invisible bottom-bar buttons (main.js hideButton).
+ * The rects are the same *Rects() the screens draw from and main.js
+ * onTap checks, and the actions are main.js's one actions table.
+ * Registration order = controller focus order: tabs first, then the
+ * screen's own controls top-to-bottom. Only controls actually drawn on
+ * the current screen are registered (e.g. no language stepper, faults
+ * paging only when there is more than one page, scan-stop only while
+ * the scan screen is up). */
+function registerTargets(cv, state) {
+    const a = state.actions;
+    if (!cv.target || !a) return;
+    const t = (r, run, key) => { if (r) cv.target(r.x, r.y, r.w, r.h, run, key, 10); };
+    tabRects().forEach((r, i) => t(r, () => a.mode(i), 'mode-' + i));
+    const mode = state.mode, sub = state.gaugesSub;
+    if (mode === 2 && !sub) {
+        const gr = gaugesRects();
+        gr.slots.forEach((r, i) => t(r, () => a.slot(i), 'slot-' + i));
+        t(gr.selection, () => a.gaugesSub('selection'), 'gauges-selection');
+        t(gr.live, () => a.gaugesSub('live'), 'gauges-live');
+        t(gr.misfires, () => a.gaugesSub('misfires'), 'gauges-misfires');
+    } else if (mode === 2 && sub === 'misfires') {
+        t(gaugesRects().back, () => a.gaugesSub(null), 'misfires-back');
+    } else if (mode === 2 && sub === 'selection') {
+        const sr = selectionRects();
+        t(sr.back, () => a.gaugesSub(null), 'selection-back');
+        sr.cards.forEach((r) => t(r, () => a.selectionToggle(r.key), 'selection-' + r.key));
+    } else if (mode === 2 && sub === 'live') {
+        const lr = liveRects();
+        t(lr.back, () => a.gaugesSub(null), 'live-back');
+        lr.chips.forEach((r) => t(r, () => a.liveGroup(r.key), 'live-group-' + r.key));
+        t(lr.freeze, () => a.liveFreeze(), 'live-freeze');
+        t(lr.reset, () => a.liveReset(), 'live-reset');
+        t(lr.prev, () => a.livePrev(), 'live-prev');
+        t(lr.next, () => a.liveNext(), 'live-next');
+    } else if (mode === 3 && state.diarySub !== 'settings' && !state.settingsPage) {
+        t(settingsRects().open, () => a.diarySettings(), 'diary-settings');
+    } else if (mode === 3) {
+        const sr = settingsRects();
+        t(sr.back, () => a.diaryBack(), 'settings-back');
+        t(sr.reset, () => a.settingsReset(), 'settings-reset');
+        sr.rows.forEach((r) => {
+            if (r.key === 'language') return;   // no stepper drawn there
+            t(r.minus, () => a.adjust(r.key, -1), 'settings-' + r.key + '-minus');
+            t(r.plus, () => a.adjust(r.key, 1), 'settings-' + r.key + '-plus');
+        });
+    } else if (mode === 4) {
+        t(discoveryRects().button, () => a.discovery(), 'discovery-scan');
+    } else if (mode === 5) {
+        const fr = faultsRects();
+        const f = state.faults || {};
+        if (f.phase === 'running') {
+            t(fr.scanStop, () => a.faults(), 'faults-stop');
+        } else {
+            t(fr.button, () => a.faults(), 'faults-read');
+            const pages = Math.max(1, Math.ceil((f.list || []).length / FAULTS_PER_PAGE));
+            if (pages > 1) {
+                t(fr.next, () => a.faultsNext(), 'faults-next');
+                t(fr.prev, () => a.faultsPrev(), 'faults-prev');
+            }
+        }
+    }
 }
 
 module.exports = { draw, drawSplash, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, FAULTS_PER_PAGE, MODES, W, H };

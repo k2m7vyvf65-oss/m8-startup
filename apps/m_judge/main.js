@@ -39,7 +39,7 @@ const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
     DISCOVERY_CAP, DISCOVERY_PIDS, DISCOVERY_BITMAPS, decodeSupportedPids,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
-    faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults,
+    faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
     LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage, cycleGaugeSlot, toggleGaugeSignal } = require('./logic');
 const { Diag } = require('./kit/diag');
 const { ECU } = require('./kit/ecus');
@@ -176,6 +176,7 @@ mgu.run({
         const diagVals = {};       // PID key -> { v, t }
         const misfireVals = [null, null, null, null, null, null, null, null]; // cyl -> { v, t }
         let diagLink = null, diagReader = null, diagTimer = null, diagIdx = 0, diagGen = 0, diagBusy = false;
+        let diagInit = null;   // init() promise, awaited before a scan (0.27.0)
         const DIAG_KEYS = ['chargeAir', 'mapKpa', 'baroKpa', 'fuelRailBar', 'lambda', 'voltage'];
         const freshDiag = () => {
             const now = Date.now(), out = {};
@@ -254,7 +255,7 @@ mgu.run({
                 try {
                     diagLink = new ReadOnlyDiag(ctx.signals, log);
                     diagReader = new DidReader(diagLink, { ecu: 0x12 });
-                    diagLink.init().catch(guard('diagInit', () => {}));
+                    diagInit = diagLink.init().catch(guard('diagInit', () => {}));
                 } catch (e) { log.error('diag link: ' + e); diagLink = null; diagReader = null; }
             }
             if (diagReader) {
@@ -275,7 +276,7 @@ mgu.run({
          * 03, 07 pass; 14 clear and everything else is blocked in code.
          * Leaving the screen stops the scan. Demo never asks the car. */
         const discovery = { phase: 'idle', progress: 0, step: '', rows: discoveryRows(), code: '' };
-        const faults = { phase: 'idle', progress: 0, step: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null };
+        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null };
         let scanStop = false, scanGen = 0, faultDiag = null;
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const ensureLink = () => {
@@ -283,7 +284,7 @@ mgu.run({
                 try {
                     diagLink = new ReadOnlyDiag(ctx.signals, log);
                     diagReader = new DidReader(diagLink, { ecu: 0x12 });
-                    diagLink.init().catch(guard('diagInit', () => {}));
+                    diagInit = diagLink.init().catch(guard('diagInit', () => {}));
                 } catch (e) { log.error('diag link: ' + e); diagLink = null; diagReader = null; }
             }
             return diagLink;
@@ -297,11 +298,49 @@ mgu.run({
         });
         const scanGate = (state) => {
             // returns true when the scan may start; sets refused/confirm phase
+            // + a clear Hebrew reason/next step (0.27.0, faults.message)
             if (latest.data && latest.data.demo) return true;
             const gate = parkedCheck(latest.data && latest.data.speed);
-            if (gate === 'moving') { state.phase = 'refused'; state.progress = 0; return false; }
-            if (gate === 'unknown' && state.phase !== 'confirm') { state.phase = 'confirm'; return false; }
+            if (gate === 'moving') {
+                state.phase = 'refused'; state.progress = 0;
+                state.message = 'הרכב בתנועה · עצור וחנה כדי לקרוא תקלות';
+                return false;
+            }
+            if (gate === 'unknown' && state.phase !== 'confirm') {
+                state.phase = 'confirm';
+                state.message = 'אין אות מהירות · לחץ שוב לאישור שהרכב חונה';
+                return false;
+            }
             return true;
+        };
+        /* The diagnostic link, ready to send (0.27.0): init() awaited (the
+         * TASU proxy takes a moment; sending before it threw "no diagnostic
+         * link" / discover() rejected, shown as שגיאה בקריאה), queued gauge
+         * polling dropped so it cannot collide with the scan, and a clear
+         * Hebrew reason when the link is absent or the car is asleep.
+         * Returns the link, or null with state.message/step set. */
+        const readyLink = async (state) => {
+            const link = ensureLink();
+            if (!link) {
+                state.phase = 'stopped';
+                state.message = state.step = 'אין קישור אבחון לרכב · בדוק סוויץ׳ דלוק ונסה שוב';
+                return null;
+            }
+            if (diagInit) { try { await diagInit; } catch (e) { /* checked below */ } }
+            if (!link.ready) {
+                log.error('diag link not ready: ' + (link.error || 'no TASU proxy'));
+                state.phase = 'stopped';
+                state.message = state.step = 'אין קישור אבחון לרכב · בדוק סוויץ׳ דלוק ונסה שוב';
+                return null;
+            }
+            if (link.parked) {
+                state.phase = 'stopped';
+                state.message = state.step = 'הרכב ישן או נעול · פתח סוויץ׳ ונסה שוב';
+                return null;
+            }
+            if (link.cancel) link.cancel();   // drop queued gauge polling
+            link.wake();
+            return link;
         };
         const scanAlive = (gen, state) => {
             if (scanStop || gen !== scanGen) return false;
@@ -334,9 +373,8 @@ mgu.run({
                 discovery.phase = 'done'; discovery.step = '';
                 return;
             }
-            const link = ensureLink();
-            if (!link) { discovery.phase = 'stopped'; discovery.step = 'אין קישור אבחון'; return; }
-            link.wake();
+            const link = await readyLink(discovery);
+            if (!link) return;
             let requests = 0;
             const total = discoveryWorstCase([0x12, 0x13]);
             const tick = (stepHe) => {
@@ -432,17 +470,34 @@ mgu.run({
                 saveJson('m_judge_discovery.json', report);
                 log.info('discovery done ' + discovery.code + ' requests ' + requests);
             } catch (e) {
-                if (gen === scanGen) { discovery.phase = 'stopped'; discovery.step = 'שגיאה בסריקה'; }
+                if (gen === scanGen) {
+                    discovery.phase = 'stopped';
+                    discovery.step = 'שגיאה בסריקה · בדוק סוויץ׳ דלוק ונסה שוב';
+                }
                 log.error('discovery: ' + (e && e.stack || e));
             }
         });
 
+        /* Fault reads (0.27.0): READ ONLY, exactly 19 02 / OBD 03 / 07
+         * behind faultRequestAllowed() - 14 clear and everything else is
+         * blocked in code. The QR log from the car (2026-12-31) showed why
+         * this never worked there: app.json did not declare the TASU
+         * interface, so every diagnostic request failed with "no SOME/IP
+         * config for ...InternalTasu" (now declared in app.json signals).
+         * Here: init() is awaited and a failed proxy is retried on the
+         * next scan instead of being kept broken, a unit that refuses the
+         * 0xFF status mask is retried with 0x0C (confirmed+pending, the
+         * mask BMW's own tooling uses), engine units fall back to OBD
+         * 03/07, and the outcome always carries a clear Hebrew status
+         * (faultOutcome) - no units / no answer is a failure with a next
+         * step, never "done, no faults". */
         const faultRequest = async (ecu, sid, data) => {
             if (!faultRequestAllowed(sid, data)) throw new Error('blocked fault request ' + sid);
-            if (!faultDiag) {
+            if (!faultDiag || !faultDiag.p) {
                 faultDiag = new Diag(ctx.signals, log);
                 faultDiag.quiet = true; faultDiag.busyMs = 100; faultDiag.busyLog = false;
                 await faultDiag.init();
+                if (!faultDiag.p) throw new Error(faultDiag.error || 'no diagnostic link');
             }
             const accept = sid === 0x19
                 ? (u) => (u[0] === 0x59 && u[1] === 0x02) || (u[0] === 0x7F && u[1] === 0x19)
@@ -454,7 +509,7 @@ mgu.run({
             if (faults.phase === 'running') { stopScans(); return; }
             if (!scanGate(faults)) return;
             const gen = ++scanGen; scanStop = false;
-            faults.phase = 'running'; faults.progress = 0; faults.list = [];
+            faults.phase = 'running'; faults.progress = 0; faults.list = []; faults.message = '';
             faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null;
             const demo = !!(latest.data && latest.data.demo);
             if (demo) {
@@ -468,15 +523,25 @@ mgu.run({
                 }
                 faults.list = demoFaults();
                 faults.total = faults.list.length; faults.units = 18; faults.scanned = 18; faults.totalUnits = 18;
-                faults.phase = 'done'; faults.step = '';
+                faults.phase = 'done'; faults.step = ''; faults.message = '';
                 return;
             }
-            const link = ensureLink();
-            if (!link) { faults.phase = 'stopped'; faults.step = 'אין קישור אבחון'; return; }
-            link.wake();
+            const link = await readyLink(faults);
+            if (!link) return;
             try {
                 faults.step = 'מחפש יחידות…'; faults.progress = 0.03;
-                const found = await link.discover();
+                let found = null, discoverErr = null;
+                for (let attempt = 0; attempt < 2 && !found; attempt++) {
+                    try { found = await link.discover(); }
+                    catch (e) {
+                        discoverErr = e;
+                        log.error('faults discover attempt ' + (attempt + 1) + ': ' + e);
+                        if (attempt === 0) await sleep(800);   // transport busy: once more
+                    }
+                    if (found && !found.size && attempt === 0) { found = null; await sleep(800); }
+                    if (!scanAlive(gen, faults)) return;
+                }
+                if (!found && discoverErr) throw discoverErr;
                 const addrs = (found ? Array.from(found.keys()) : []).slice(0, 40); // capped units
                 faults.units = addrs.length; faults.totalUnits = addrs.length; faults.scanned = 0;
                 const report = { when: new Date().toISOString(), units: [], faults: [] };
@@ -485,21 +550,31 @@ mgu.run({
                     const ecu = addrs[i];
                     faults.step = 'קורא תקלות ECU ' + hex2(ecu) + '…';
                     faults.progress = 0.05 + 0.95 * (i / Math.max(1, addrs.length));
-                    let list = null, via = '19 02';
-                    const reply = await faultRequest(ecu, 0x19, [0x02, 0xFF]).catch(() => null);
+                    let list = null, via = '19 02 FF', nrc = null;
+                    let reply = await faultRequest(ecu, 0x19, [0x02, 0xFF]).catch(() => null);
                     list = parseDtcReport(reply);
+                    if (list === null && reply && reply[0] === 0x7F) {
+                        // refused the 0xFF mask: retry confirmed+pending (0x0C)
+                        nrc = reply[2];
+                        via = '19 02 0C';
+                        reply = await faultRequest(ecu, 0x19, [0x02, 0x0C]).catch(() => null);
+                        list = parseDtcReport(reply);
+                        if (list === null && reply && reply[0] === 0x7F) nrc = reply[2];
+                    }
                     if (list === null && (ecu === 0x12 || ecu === 0x13)) {
                         via = 'OBD 03/07';
-                        list = [];
+                        const obd = [];
+                        let answered = false;
                         for (const sid of [0x03, 0x07]) {
                             if (!scanAlive(gen, faults)) return;
                             const r = await faultRequest(ecu, sid, []).catch(() => null);
                             const parsed = parseObdDtcs(r, sid);
-                            if (parsed) list = list.concat(parsed);
+                            if (parsed) { answered = true; parsed.forEach((f) => obd.push(f)); }
                         }
-                        if (!list.length && reply === null) list = null;
+                        if (answered) list = obd;   // a refusal/no-answer stays null, not "0 faults"
                     }
-                    report.units.push({ ecu: hex2(ecu), name: ECU[ecu] || '', via, answered: list !== null, count: list ? list.length : null });
+                    report.units.push({ ecu: hex2(ecu), name: ECU[ecu] || '', via, nrc,
+                        answered: list !== null, count: list ? list.length : null });
                     if (list !== null) faults.scanned++;
                     if (list) {
                         list.forEach((f) => {
@@ -510,12 +585,19 @@ mgu.run({
                     await sleep(60);   // polite pacing between units
                 }
                 faults.total = faults.list.length;
-                faults.progress = 1; faults.phase = 'done'; faults.step = '';
-                report.total = faults.total;
+                faults.progress = 1;
+                const outcome = faultOutcome(faults.units, faults.scanned);
+                faults.phase = outcome.phase; faults.message = outcome.message; faults.step = '';
+                report.total = faults.total; report.scanned = faults.scanned; report.message = outcome.message;
                 saveJson('m_judge_faults.json', report);
-                log.info('faults done total ' + faults.total + ' units ' + faults.units);
+                log.info('faults ' + outcome.phase + ' total ' + faults.total +
+                    ' scanned ' + faults.scanned + '/' + faults.units +
+                    (outcome.message ? ' - ' + outcome.message : ''));
             } catch (e) {
-                if (gen === scanGen) { faults.phase = 'stopped'; faults.step = 'שגיאה בקריאה'; }
+                if (gen === scanGen) {
+                    faults.phase = 'stopped'; faults.progress = 0;
+                    faults.message = faults.step = 'שגיאה בקריאת התקלות · בדוק סוויץ׳ דלוק ונסה שוב';
+                }
                 log.error('faults: ' + (e && e.stack || e));
             }
         });
@@ -523,11 +605,24 @@ mgu.run({
         const stopScans = guard('stopScans', () => {
             scanStop = true; scanGen++;
             if (diagLink && diagLink.cancel) diagLink.cancel();
-            if (discovery.phase === 'running') discovery.phase = 'stopped';
-            if (faults.phase === 'running') faults.phase = 'stopped';
+            if (discovery.phase === 'running') { discovery.phase = 'stopped'; discovery.step = 'הסריקה נעצרה'; }
+            if (faults.phase === 'running') {
+                faults.phase = 'stopped'; faults.message = faults.step = 'קריאת התקלות נעצרה';
+            }
         });
 
-        /* ---------- mode switching: bar buttons + tap on the tabs ---------- */
+        /* ---------- mode switching + every pressable thing ----------
+         * One actions table for all three input paths, so they can never
+         * disagree about what a button does (0.27.0):
+         *  - page targets (view.draw registers each drawn tab/button/gauge
+         *    at its exact rect; touch + iDrive controller press them where
+         *    the kit runs the screen, with a visible focus ring);
+         *  - ctx.onTap rect checks (same rects, fallback);
+         *  - the HMI mode buttons (standard/software fallback).
+         * Opening Discovery/Faults starts its read-only scan by itself
+         * (parked gate still applies, with a Hebrew reason when refused):
+         * in the fallback layout canvas taps never reach the app, and the
+         * old Scan/Read-faults bar buttons are gone with the bar. */
         const setMode = (i) => {
             splashDone = true;
             if (mode !== i && (mode === 4 || mode === 5)) stopScans();
@@ -535,144 +630,162 @@ mgu.run({
             gaugesSub = null;   // any top tab lands on the mode itself
             diarySub = null;
             setDiagPolling();
+            if (i === 4 && discovery.phase !== 'running' && discovery.phase !== 'done') runDiscovery();
+            if (i === 5 && faults.phase !== 'running' && faults.phase !== 'done') runFaults();
         };
         const setGaugesSub = (sub) => {
+            splashDone = true;
             if (mode !== 2 && (mode === 4 || mode === 5)) stopScans();
             mode = 2;
             gaugesSub = sub;    // switching sub-pages restarts polling below
             setDiagPolling();
         };
+        const livePages = () => livePage(
+            liveRowsForGroup(latest.live ? latest.live.rows : [], liveUi.group), liveUi.page).pages;
+        const actions = {
+            mode: guard('actMode', (i) => setMode(i)),
+            gaugesSub: guard('actGaugesSub', (sub) => setGaugesSub(sub)),
+            slot: guard('actSlot', (si) => applySettings(cycleGaugeSlot(judge.settings, si), false)),
+            selectionToggle: guard('actSelection', (key) =>
+                applySettings(toggleGaugeSignal(judge.settings, key), false)),
+            liveGroup: guard('actLiveGroup', (key) => { liveUi.group = key; liveUi.page = 0; }),
+            liveFreeze: guard('actLiveFreeze', () =>
+                judge.liveData.setFrozen(!judge.liveData.frozen, Date.now())),
+            liveReset: guard('actLiveReset', () => judge.liveData.resetMinMax()),
+            liveNext: guard('actLiveNext', () => { liveUi.page = Math.min(livePages() - 1, liveUi.page + 1); }),
+            livePrev: guard('actLivePrev', () => { liveUi.page = Math.max(0, liveUi.page - 1); }),
+            diarySettings: guard('actDiarySettings', () => { diarySub = 'settings'; }),
+            diaryBack: guard('actDiaryBack', () => { diarySub = null; }),
+            settingsReset: guard('actSettingsReset', () =>
+                applySettings(defaultSettings(judge.settings.model), true)),
+            adjust: guard('actAdjust', (key, dir) =>
+                applySettings(adjustSetting(judge.settings, key, dir), true)),
+            discovery: guard('actDiscovery', () => runDiscovery()),
+            faults: guard('actFaults', () => runFaults()),
+            faultsNext: guard('actFaultsNext', () => {
+                const pages = Math.max(1, Math.ceil(faults.list.length / view.FAULTS_PER_PAGE));
+                faults.page = Math.min(pages - 1, faults.page + 1);
+            }),
+            faultsPrev: guard('actFaultsPrev', () => { faults.page = Math.max(0, faults.page - 1); }),
+        };
         BUTTONS.forEach((btn, i) => {
             if (ui.onClick) ui.onClick(btn, guard('modeButton', () => setMode(i)));
+            // 0.27.0 full screen, no bottom bar (app.json "bar": false): where
+            // the kit runs the screen, the mode buttons leave the (undrawn)
+            // bar - the Hebrew canvas tabs are the targets there (view.draw
+            // registers them, focus ring visible), so the controller never
+            // turns through invisible bar buttons. The HMI buttons stay for
+            // the standard/software fallback. Sub-page actions (live,
+            // misfires, selection, freeze, scan...) are canvas targets/taps
+            // only; their old HMI buttons overflowed the bar and made it
+            // page/jump (QR log + photos, 2026-12-31).
+            if (ctx.hideButton) ctx.hideButton(btn);
         });
-        if (ui.onClick) {
-            ui.onClick('BTN_MISFIRES', guard('misfireButton', () =>
-                setGaugesSub(gaugesSub === 'misfires' ? null : 'misfires')));
-            ui.onClick('BTN_LIVE', guard('liveButton', () =>
-                setGaugesSub(gaugesSub === 'live' ? null : 'live')));
-            ui.onClick('BTN_SELECTION', guard('selectionButton', () =>
-                setGaugesSub(gaugesSub === 'selection' ? null : 'selection')));
-            ui.onClick('BTN_LIVE_FREEZE', guard('liveFreezeButton', () => {
-                judge.liveData.setFrozen(!judge.liveData.frozen, Date.now());
-            }));
-            ui.onClick('BTN_LIVE_RESET', guard('liveResetButton', () => judge.liveData.resetMinMax()));
-            ui.onClick('BTN_SCAN', guard('scanButton', () => { if (mode === 4) runDiscovery(); else setMode(4); }));
-            ui.onClick('BTN_FAULT_SCAN', guard('faultButton', () => { if (mode === 5) runFaults(); else setMode(5); }));
-        }
         if (ctx.onTap) {
             ctx.onTap(guard('tap', (x, y) => {
                 if (!splashDone) { splashDone = true; return; }
+                const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
                 const rects = view.tabRects();
                 for (let i = 0; i < rects.length; i++) {
-                    const r = rects[i];
-                    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
-                        setMode(i); return;
-                    }
+                    if (inRect(rects[i])) { actions.mode(i); return; }
                 }
-                const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
                 if (mode === 2 && !gaugesSub) {
-                    const slotRects = view.gaugesRects().slots || [];
-                    for (let si = 0; si < slotRects.length; si++) {
-                        if (inRect(slotRects[si])) {
-                            applySettings(cycleGaugeSlot(judge.settings, si), false);
-                            return;
-                        }
+                    const gr = view.gaugesRects();
+                    // drawn sub-page buttons first (exact rects), then gauge slots
+                    if (inRect(gr.misfires)) { actions.gaugesSub('misfires'); return; }
+                    if (inRect(gr.live)) { actions.gaugesSub('live'); return; }
+                    if (inRect(gr.selection)) { actions.gaugesSub('selection'); return; }
+                    for (let si = 0; si < gr.slots.length; si++) {
+                        if (inRect(gr.slots[si])) { actions.slot(si); return; }
                     }
-                }
-                if (mode === 2 && !gaugesSub && inRect(view.gaugesRects().misfires)) {
-                    setGaugesSub('misfires'); return;
-                }
-                if (mode === 2 && !gaugesSub && inRect(view.gaugesRects().live)) {
-                    setGaugesSub('live'); return;
-                }
-                if (mode === 2 && !gaugesSub && inRect(view.gaugesRects().selection)) {
-                    setGaugesSub('selection'); return;
                 }
                 if (mode === 2 && gaugesSub === 'misfires' && inRect(view.gaugesRects().back)) {
-                    setGaugesSub(null); return;
+                    actions.gaugesSub(null); return;
                 }
                 if (mode === 2 && gaugesSub === 'selection') {
                     const sr = view.selectionRects();
-                    if (inRect(sr.back)) { setGaugesSub(null); return; }
+                    if (inRect(sr.back)) { actions.gaugesSub(null); return; }
                     for (const card of sr.cards) {
-                        if (inRect(card)) {
-                            applySettings(toggleGaugeSignal(judge.settings, card.key), false);
-                            return;
-                        }
+                        if (inRect(card)) { actions.selectionToggle(card.key); return; }
                     }
                 }
                 if (mode === 2 && gaugesSub === 'live') {
                     const lr = view.liveRects();
-                    if (inRect(lr.back)) { setGaugesSub(null); return; }
+                    if (inRect(lr.back)) { actions.gaugesSub(null); return; }
                     for (const chip of lr.chips) {
-                        if (inRect(chip)) { liveUi.group = chip.key; liveUi.page = 0; return; }
+                        if (inRect(chip)) { actions.liveGroup(chip.key); return; }
                     }
-                    if (inRect(lr.freeze)) {
-                        judge.liveData.setFrozen(!judge.liveData.frozen, Date.now());
-                        return;
-                    }
-                    if (inRect(lr.reset)) { judge.liveData.resetMinMax(); return; }
-                    const pages = livePage(
-                        liveRowsForGroup(latest.live ? latest.live.rows : [], liveUi.group),
-                        liveUi.page).pages;
-                    if (inRect(lr.next)) { liveUi.page = Math.min(pages - 1, liveUi.page + 1); return; }
-                    if (inRect(lr.prev)) { liveUi.page = Math.max(0, liveUi.page - 1); return; }
+                    if (inRect(lr.freeze)) { actions.liveFreeze(); return; }
+                    if (inRect(lr.reset)) { actions.liveReset(); return; }
+                    if (inRect(lr.next)) { actions.liveNext(); return; }
+                    if (inRect(lr.prev)) { actions.livePrev(); return; }
                 }
                 if (mode === 3 && !diarySub && inRect(view.settingsRects().open)) {
-                    diarySub = 'settings'; return;
+                    actions.diarySettings(); return;
                 }
                 if (mode === 3 && diarySub === 'settings') {
                     const sr = view.settingsRects();
-                    if (inRect(sr.back)) { diarySub = null; return; }
-                    if (inRect(sr.reset)) {
-                        applySettings(defaultSettings(judge.settings.model), true);
-                        return;
-                    }
+                    if (inRect(sr.back)) { actions.diaryBack(); return; }
+                    if (inRect(sr.reset)) { actions.settingsReset(); return; }
                     for (const row of sr.rows) {
-                        if (inRect(row.plus)) {
-                            applySettings(adjustSetting(judge.settings, row.key, 1), true);
-                            return;
-                        }
-                        if (inRect(row.minus)) {
-                            applySettings(adjustSetting(judge.settings, row.key, -1), true);
-                            return;
-                        }
+                        if (row.key === 'language') continue;   // no stepper drawn there
+                        if (inRect(row.plus)) { actions.adjust(row.key, 1); return; }
+                        if (inRect(row.minus)) { actions.adjust(row.key, -1); return; }
                     }
                 }
-                if (mode === 4 && inRect(view.discoveryRects().button)) { runDiscovery(); return; }
+                if (mode === 4 && inRect(view.discoveryRects().button)) { actions.discovery(); return; }
                 if (mode === 5) {
                     const fr = view.faultsRects();
-                    if (faults.phase === 'running' && inRect(fr.scanStop)) { runFaults(); return; }
-                    if (inRect(fr.button)) { runFaults(); return; }
-                    const pages = Math.max(1, Math.ceil(faults.list.length / view.FAULTS_PER_PAGE));
-                    if (inRect(fr.next)) { faults.page = Math.min(pages - 1, faults.page + 1); return; }
-                    if (inRect(fr.prev)) { faults.page = Math.max(0, faults.page - 1); return; }
+                    if (faults.phase === 'running' && inRect(fr.scanStop)) { actions.faults(); return; }
+                    if (inRect(fr.button)) { actions.faults(); return; }
+                    if (inRect(fr.next)) { actions.faultsNext(); return; }
+                    if (inRect(fr.prev)) { actions.faultsPrev(); return; }
                 }
             }));
         }
 
-        /* ---------- render ---------- */
+        /* ---------- render ----------
+         * 0.27.0 full screen: app.json "bar": false, so in the full layout
+         * there is no slim/HMI bottom bar and the page may reach below its
+         * 520 px to the screen's bottom. cv.extra (logical px below 520)
+         * MUST be read on every presented frame, splash included: reading
+         * it is what tells display.js this page reaches down (extraUsed),
+         * which pins the placement oy at oyTop; a frame that does not read
+         * it is centred instead (oyMid) and the whole picture jumps up/down
+         * between frames. Content itself never moves - view only fills the
+         * backdrop down to H + extra. Paced to ~30 fps: the GPU loop is
+         * tick-driven (up to 60), and redrawing this screen at 60 only
+         * costs the head unit; identical frames are already skipped by
+         * the kit. Software path keeps the loop's 10 fps. */
+        let lastFrame = 0;
         ctx.loop('MAIN', 10, guard('render', () => {
+            const now = Date.now();
+            if (now - lastFrame < 33) return 33 - (now - lastFrame);
+            lastFrame = now;
             // refresh the snapshot clock so running timers tick between samples
-            latest = judge.snapshot(Date.now());
+            latest = judge.snapshot(now);
             const cv = ctx.canvas(W, H);
-            const splashT = (Date.now() - splashT0) / 1600;
+            const fullH = H + (cv.extra || 0);
+            const splashT = (now - splashT0) / 1600;
             if (!splashDone && splashT < 1) {
-                view.drawSplash(cv, splashT, { model: model(), demo: !!(latest.data && latest.data.demo) });
-                return ui.image('MAIN_GFX', cv);
+                view.drawSplash(cv, splashT, { model: model(), fullH, demo: !!(latest.data && latest.data.demo) });
+            } else {
+                splashDone = true;
+                view.draw(cv, {
+                    mode, gaugesSub, diarySub, settingsPage: diarySub === 'settings',
+                    misfirePage: gaugesSub === 'misfires',
+                    livePage: gaugesSub === 'live', model: model(), fullH,
+                    actions,   // view registers every drawn button as a target
+                    settings: latest.settings,
+                    data: latest.data, drift: latest.drift, launch: latest.launch,
+                    misfires: latest.misfires,
+                    gauges: latest.gauges, live: latest.live, liveUi,
+                    diary: latest.diary, discovery, faults,
+                });
             }
-            splashDone = true;
-            view.draw(cv, {
-                mode, gaugesSub, diarySub, settingsPage: diarySub === 'settings',
-                misfirePage: gaugesSub === 'misfires',
-                livePage: gaugesSub === 'live', model: model(),
-                settings: latest.settings,
-                data: latest.data, drift: latest.drift, launch: latest.launch,
-                misfires: latest.misfires,
-                gauges: latest.gauges, live: latest.live, liveUi,
-                diary: latest.diary, discovery, faults,
-            });
-            return ui.image('MAIN_GFX', cv);
+            const p = ui.image('MAIN_GFX', cv);
+            if (p && p.catch) p.catch(() => {});
+            return 33;   // rest: nothing new to draw for ~33 ms (30 fps cap)
         }));
 
         log.info('M Judge started, model ' + model() + ', records ' + (saved ? 'loaded' : 'fresh'));
