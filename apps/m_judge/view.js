@@ -1762,76 +1762,185 @@ function drawDiscovery(cv, s) {
 }
 
 
-/* Fault codes (0.7.0): read-only DTC list. Explicit note on screen:
- * קריאה בלבד, לא מוחק תקלות. Rows: code (big), unit ECU+name, raw hex,
- * Hebrew status. Paginated 8 per page with tap rects; no descriptions
- * invented (ISTA needed). */
+/* Fault codes (0.23.0): owner M-Judge-Faults.zip spec on 1600x520, same
+ * chrome as gauges/drift/launch: bg #02060B, turquoise #09DEFF, gold
+ * #FFC12C, Barlow numbers, Hebrew labels. Read-only DTC table (never
+ * clears): scan summary left, results table right (code/unit/ECU/raw/
+ * status), 4 rows per page with down/up scroll arrows + page indicator
+ * + scrollbar when more faults than fit. Counts by display status. */
 function faultsRects() {
     return {
-        button: { x: 48, y: 140, w: 300, h: 64 },
-        next: { x: 48, y: 404, w: 150, h: 52 },
-        prev: { x: 214, y: 404, w: 150, h: 52 },
+        button: { x: 38, y: 399, w: 337, h: 62 },
+        next: { x: 428, y: 458, w: 150, h: 58 },
+        prev: { x: 660, y: 458, w: 150, h: 58 },
     };
 }
-const FAULTS_PER_PAGE = 8;
+const FAULTS_PER_PAGE = 4;
 function drawFaults(cv, s) {
     const f = s.faults || { phase: 'idle', progress: 0, step: '', list: [], total: null, page: 0, units: 0 };
-    const running = f.phase === 'running';
     const list = f.list || [];
     const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
-    const page = Math.min(f.page || 0, pages - 1);
-    panel(cv, 48, 138, 1504, 332, C.red);
-    label(cv, 'תקלות - קריאה בלבד, לא מוחק תקלות', 1504, 176, 30, C.cyanSoft, 'right');
-    const statusTxt = f.phase === 'refused' ? 'עצור את הרכב כדי לקרוא תקלות'
-        : f.phase === 'confirm' ? 'אין אות מהירות - לחץ שוב לאישור שהרכב חונה'
-        : running ? (f.step || 'קורא תקלות…')
-        : f.phase === 'done' ? 'סה״כ ' + (f.total === null ? '--' : f.total) + ' תקלות ב־' + (f.units || 0) + ' יחידות - תיאור מלא ב־ISTA'
-        : f.phase === 'stopped' ? 'הקריאה נעצרה'
-        : 'מנוע דולק, רכב חונה, ואז קרא תקלות';
-    label(cv, statusTxt, 1504, 210, 24,
-        f.phase === 'refused' ? C.red : running ? C.amber : C.dim, 'right');
-    const rects = faultsRects();
-    panel(cv, rects.button.x, rects.button.y, rects.button.w, rects.button.h, running ? C.red : C.green);
-    neonText(cv, running ? 'עצור קריאה' : 'קרא תקלות', rects.button.x + rects.button.w / 2,
-        rects.button.y + 43, 30, '#ffffff', running ? C.red : C.green,
-        { align: 'center', font: 'bold' });
-    const bx = 380, bw = 1124, by = 222, bh = 16;
-    cv.roundRect(bx, by, bw, bh, 8, '#12233dcc');
-    cv.strokeRoundRect(bx, by, bw, bh, 8, 2, alpha(C.cyan, 0.4));
-    const frac = Math.max(0, Math.min(1, f.progress || 0));
-    if (frac > 0) {
-        const fw = Math.max(bh, bw * frac);
-        cv.rampRect(bx + bw - fw, by, fw, bh, 8, [C.green, C.cyan, C.purple, C.pink], bx, bw);
-    }
-    // fault rows: two columns, 4 per column, first at top-right
-    const pageList = list.slice(page * FAULTS_PER_PAGE, page * FAULTS_PER_PAGE + FAULTS_PER_PAGE);
-    if (!pageList.length && f.phase === 'done') {
-        neonText(cv, 'אין תקלות', W / 2, 360, 64, C.green, C.green, { align: 'center', font: 'bold' });
-    }
-    pageList.forEach((r, i) => {
-        const colX = i < 4 ? 816 : 80, y = 252 + (i % 4) * 52;
-        const stCol = r.statusHe === 'פעיל' ? C.red : r.statusHe === 'ממתין' ? C.gold : C.amber;
-        cv.text(r.code, colX + 700, y + 8, 40, '#ffffff', { align: 'right', font: 'bold' });
-        label(cv, r.statusHe, colX + 520, y + 4, 24, stCol, 'right');
-        cv.text('ECU ' + ('0' + r.ecu.toString(16).toUpperCase()).slice(-2) + ' ' + (r.name || '') + ' · ' + r.raw,
-            colX + 700, y + 34, 19, C.dim, { align: 'right', font: 'label' });
+    const page = Math.max(0, Math.min(f.page || 0, pages - 1));
+    const running = f.phase === 'running';
+    const done = f.phase === 'done';
+    const scanned = f.scanned !== undefined ? f.scanned : (done ? (f.units || 0) : null);
+    const totalUnits = f.totalUnits !== undefined ? f.totalUnits : (f.units || null);
+    const partial = done && scanned !== null && totalUnits && scanned < totalUnits;
+    const dim2 = '#A7C1D7', red = '#FF617A', lime = '#50E6AB';
+    const line = (x, y, x2, y2, c, w, a) =>
+        cv.line(x, y, x2, y2, w || 1, a === undefined ? c : alpha(c, a));
+    const poly = (pts, c, a) => cv.fill(pts, a === undefined ? c : alpha(c, a));
+    const he = (x, y, t, z, c) => uiHe(cv, x, y, t, z, c);
+    const num = (x, y, t, z, c, align) => uiNum(cv, x, y, t, z, c, align);
+    const field = (x, y, t, z, len, c) => {
+        let v = (t === null || t === undefined || String(t).trim() === '') ? '–' : String(t);
+        if (v.length > len) v = v.slice(0, len - 1) + '…';
+        num(x, y, v, z, c || UI.white);
+    };
+
+    // header + tabs (faults active, leftmost)
+    cv.fillRect(0, 0, W, H, UI.bg);
+    cv.fillRect(0, 0, W, 54, UI.head);
+    ['#0562c2', '#1b3caa', '#b31b53'].forEach((c, i) => {
+        const x = 715 + i * 75;
+        poly([[x, 0], [x + 63, 0], [x + 16, 54], [x - 47, 54]], c, 0.27);
     });
-    if (pages > 1) {
-        panel(cv, rects.next.x, rects.next.y, rects.next.w, rects.next.h, C.cyan);
-        neonText(cv, 'הבא', rects.next.x + rects.next.w / 2, rects.next.y + 36, 26,
-            '#ffffff', C.cyan, { align: 'center', font: 'bold' });
-        panel(cv, rects.prev.x, rects.prev.y, rects.prev.w, rects.prev.h, C.cyan);
-        neonText(cv, 'הקודם', rects.prev.x + rects.prev.w / 2, rects.prev.y + 36, 26,
-            '#ffffff', C.cyan, { align: 'center', font: 'bold' });
-        label(cv, 'עמוד ' + (page + 1) + ' / ' + pages, 560, 438, 22, C.dim, 'right');
+    uiStripes(cv, 40, 15);
+    num(158, 39, 'M8 / F93', 25, UI.white);
+    line(238, 13, 238, 41, UI.blue, 1, 0.55);
+    if (s.data && s.data.demo) num(305, 37, 'DEMO', 19, UI.cyan);
+    num(1408, 40, 'M JUDGE', 35, UI.white);
+    uiStripes(cv, 1526, 15);
+    line(0, 54, W, 54, UI.cyan, 1, 0.42);
+    const tab = W / 6;
+    ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+        if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
+        he((i + 0.5) * tab, 85, t, 24, i === 0 ? UI.white : UI.dim);
+    });
+    line(0, 98, W, 98, UI.cyan, 1, 0.45);
+    line(24, 97, 243, 97, UI.cyan, 4);
+
+    // status buckets by display status
+    const kind = (r) => r.statusHe === 'פעיל' ? 0 : r.statusHe === 'מאושר' ? 1
+        : r.statusHe === 'ממתין' ? 2 : 3;
+    const counts = [0, 0, 0, 0];
+    list.forEach((r) => { counts[kind(r)]++; });
+    const cols = [red, UI.blue, UI.gold, dim2];
+    const labels = ['פעיל', 'מאושר', 'ממתין', 'לא ידוע'];
+
+    // left: scan summary card
+    cv.roundRect(18, 116, 375, 390, 14, '#081422');
+    cv.strokeRoundRect(18, 116, 375, 390, 14, 1, '#19384F');
+    he(206, 154, 'סיכום סריקה', 24, UI.white);
+    const total = done ? list.length : null;
+    num(204, 227, total === null ? '–' : String(total), 84,
+        total === 0 ? lime : UI.white);
+    he(205, 261, partial ? 'תקלות בסריקה חלקית'
+        : f.phase === 'stopped' ? 'אין תוצאות'
+        : total === null ? 'ממתין לתוצאות' : 'תקלות שנמצאו', 20, dim2);
+    line(44, 280, 367, 280, UI.blue, 1, 0.27);
+    for (let k = 0; k < 3; k++) {
+        const pos = 205 + (1 - k) * 114;
+        num(pos, 331, total === null ? '–' : String(counts[k]), 44, cols[k]);
+        he(pos, 360, labels[k], 18, cols[k]);
+        if (k < 2) line(pos - 57, 303, pos - 57, 361, UI.blue, 1, 0.23);
     }
-    footer(cv, s, 'קוד + יחידה + סטטוס בלבד. תיאור תקלה ב־ISTA.', true);
+    if (counts[3]) { he(226, 386, 'ללא סטטוס מזוהה', 16, dim2); num(131, 386, String(counts[3]), 18, dim2); }
+    const rects = faultsRects();
+    cv.roundRect(rects.button.x, rects.button.y, rects.button.w, rects.button.h, 9,
+        running ? '#122235' : '#05304A');
+    cv.strokeRoundRect(rects.button.x, rects.button.y, rects.button.w, rects.button.h, 9, 2,
+        running ? dim2 : UI.cyan);
+    he(213, 439, running ? 'עצור קריאה' : total === null ? 'קרא תקלות' : 'סרוק שוב', 25,
+        running ? dim2 : UI.white);
+    [0, 1].forEach((j) => {
+        const a = 74 + 28 * j, sign = j ? -1 : 1;
+        line(a, 421, a + sign * 8, 421, UI.cyan, 2); line(a, 421, a, 428, UI.cyan, 2);
+        line(a, 439, a + sign * 8, 439, UI.cyan, 2); line(a, 439, a, 432, UI.cyan, 2);
+    });
+    line(73, 430, 103, 430, UI.cyan, 2);
+    he(205, 491, 'קריאה בלבד', 18, dim2);
+    cv.strokeRoundRect(276, 479, 12, 11, 2, 1.5, dim2);
+    cv.strokeRoundRect(278, 472, 8, 7, 2, 1.5, dim2);
+
+    // right: results table
+    he(1444, 153, 'תוצאות הסריקה', 30, UI.white);
+    let unit = scanned === null || scanned === undefined ? '–' : String(scanned);
+    if (totalUnits) unit += ' / ' + totalUnits;
+    field(499, 151, unit, 22, 12, UI.cyan);
+    he(642, 151, 'יחידות בקרה', 21, dim2);
+    const status = f.phase === 'refused' ? 'עצור את הרכב כדי לקרוא'
+        : f.phase === 'confirm' ? 'לחץ שוב לאישור חניה'
+        : running ? (f.step || 'סורק יחידות')
+        : partial ? 'סריקה חלקית'
+        : done ? 'סריקה הושלמה'
+        : f.phase === 'stopped' ? (f.step || 'הסריקה נכשלה') : 'טרם נסרק';
+    const hue = done && !partial ? lime : running ? UI.cyan
+        : partial || f.phase === 'stopped' || f.phase === 'refused' ? UI.gold : dim2;
+    he(998, 151, status, 21, hue);
+    cv.roundRect(1096, 137, 10, 10, 5, hue);
+    line(426, 173, 1566, 173, UI.blue, 1, 0.25);
+    if (running) {
+        const frac = Math.max(0, Math.min(1, f.progress || 0));
+        if (frac > 0) line(426, 173, 426 + 1140 * frac, 173, UI.cyan, 4);
+    }
+    he(1459, 205, 'קוד תקלה', 19, dim2);
+    he(1213, 205, 'יחידת בקרה', 19, dim2);
+    field(991, 205, 'ECU', 19, 5, dim2);
+    he(800, 205, 'קוד גולמי', 19, dim2);
+    he(551, 205, 'סטטוס', 19, dim2);
+    const unitNames = { DME: 'מנוע', EGS: 'תיבת הילוכים', DSC: 'בקרת יציבות' };
+    const pageList = list.slice(page * FAULTS_PER_PAGE, page * FAULTS_PER_PAGE + FAULTS_PER_PAGE);
+    if (pageList.length) {
+        pageList.forEach((r, i) => {
+            const y = 218 + i * 59, idx = kind(r), accent = cols[idx];
+            cv.roundRect(426, y, 1140, 54, 6, i % 2 ? '#091320' : '#0B1B2A');
+            cv.roundRect(1562, y + 5, 4, 44, 2, accent);
+            field(1459, y + 37, r.code, 30, 9, UI.white);
+            const unitCode = String(r.name || '').split(' ')[0] || '';
+            field(1141, y + 35, unitCode, 24, 6, UI.blue);
+            he(1267, y + 34, unitNames[unitCode] || '', 19, UI.white);
+            field(991, y + 36, ('0' + (r.ecu || 0).toString(16).toUpperCase()).slice(-2), 24, 6, UI.white);
+            field(800, y + 36, r.raw, 24, 10, UI.white);
+            cv.roundRect(480, y + 9, 142, 36, 7,
+                ['#361923', '#0E2942', '#352913', '#1B2835'][idx]);
+            he(551, y + 34, r.statusHe || labels[idx], 20, accent);
+        });
+    } else {
+        he(995, 334, done ? 'לא נמצאו תקלות ביחידות שנסרקו'
+            : running ? 'ממתין לסיום הסריקה'
+            : f.phase === 'stopped' ? 'לא התקבלו תוצאות סריקה'
+            : 'לחץ על קרא תקלות כדי להתחיל', 26, dim2);
+    }
+    line(426, 459, 1566, 459, UI.blue, 1, 0.25);
+    if (pages > 1) {
+        // scroll down (next page) / up (prev page) arrows + indicator
+        const canNext = page + 1 < pages, canPrev = page > 0;
+        const arrow = (cx, cy, down, on) => {
+            const c = on ? UI.cyan : dim2, d = down ? 1 : -1;
+            line(cx - 14, cy - 8 * d, cx, cy + 8 * d, c, 4);
+            line(cx, cy + 8 * d, cx + 14, cy - 8 * d, c, 4);
+        };
+        arrow(462, 487, true, canNext);
+        he(520, 495, 'הבא', 21, canNext ? UI.cyan : dim2);
+        field(618, 495, (page + 1) + ' / ' + pages, 20, 12, UI.white);
+        arrow(692, 487, false, canPrev);
+        he(750, 495, 'הקודם', 21, canPrev ? UI.cyan : dim2);
+        // scrollbar on the table's right edge
+        const trackY = 218, trackH = 4 * 59 - 5;
+        cv.roundRect(1574, trackY, 6, trackH, 3, '#143650');
+        const thumbH = Math.max(28, trackH / pages);
+        cv.roundRect(1574, trackY + (trackH - thumbH) * (page / (pages - 1)), 6, thumbH, 3, UI.cyan);
+    }
+    if (s.data && s.data.demo) he(1113, 494, 'נתוני הדגמה בלבד', 19, dim2);
+    field(1360, 495, 'ISTA', 20, 5, UI.blue);
+    he(1462, 494, 'פירוט מלא ב־', 19, dim2);
 }
 
 const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
-    const ownChrome = state.mode === 0 || state.mode === 1 || (state.mode === 2 && !state.gaugesSub &&
+    const ownChrome = state.mode === 0 || state.mode === 1 || state.mode === 5 || (state.mode === 2 && !state.gaugesSub &&
         !state.misfirePage && !state.livePage);
     if (!ownChrome) header(cv, state);
     DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);

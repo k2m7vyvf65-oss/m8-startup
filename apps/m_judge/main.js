@@ -267,7 +267,7 @@ mgu.run({
          * 03, 07 pass; 14 clear and everything else is blocked in code.
          * Leaving the screen stops the scan. Demo never asks the car. */
         const discovery = { phase: 'idle', progress: 0, step: '', rows: discoveryRows(), code: '' };
-        const faults = { phase: 'idle', progress: 0, step: '', list: [], total: null, page: 0, units: 0 };
+        const faults = { phase: 'idle', progress: 0, step: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null };
         let scanStop = false, scanGen = 0, faultDiag = null;
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const ensureLink = () => {
@@ -447,7 +447,7 @@ mgu.run({
             if (!scanGate(faults)) return;
             const gen = ++scanGen; scanStop = false;
             faults.phase = 'running'; faults.progress = 0; faults.list = [];
-            faults.total = null; faults.page = 0; faults.units = 0;
+            faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null;
             const demo = !!(latest.data && latest.data.demo);
             if (demo) {
                 const steps = ['מחפש יחידות…', 'קורא תקלות ממחשב מנוע…', 'קורא תקלות מגיר…'];
@@ -457,7 +457,7 @@ mgu.run({
                     await sleep(450);
                 }
                 faults.list = demoFaults();
-                faults.total = faults.list.length; faults.units = 18;
+                faults.total = faults.list.length; faults.units = 18; faults.scanned = 18; faults.totalUnits = 18;
                 faults.phase = 'done'; faults.step = '';
                 return;
             }
@@ -468,7 +468,7 @@ mgu.run({
                 faults.step = 'מחפש יחידות…'; faults.progress = 0.03;
                 const found = await link.discover();
                 const addrs = (found ? Array.from(found.keys()) : []).slice(0, 40); // capped units
-                faults.units = addrs.length;
+                faults.units = addrs.length; faults.totalUnits = addrs.length; faults.scanned = 0;
                 const report = { when: new Date().toISOString(), units: [], faults: [] };
                 for (let i = 0; i < addrs.length; i++) {
                     if (!scanAlive(gen, faults)) return;
@@ -490,6 +490,7 @@ mgu.run({
                         if (!list.length && reply === null) list = null;
                     }
                     report.units.push({ ecu: hex2(ecu), name: ECU[ecu] || '', via, answered: list !== null, count: list ? list.length : null });
+                    if (list !== null) faults.scanned++;
                     if (list) {
                         list.forEach((f) => {
                             const row = { ecu, name: ECU[ecu] || '', code: f.code, raw: f.raw, status: f.status, statusHe: f.statusHe };
