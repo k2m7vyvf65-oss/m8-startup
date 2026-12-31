@@ -524,14 +524,20 @@ class LaunchJudge {
  * verified.
  */
 const MISFIRE_MIDS = [0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9]; // cyl 1..8
-/* S63 enhanced-DID misfire counters (public S63 PID table, unverified on
- * this car): cyl 1..8 = 4B23 4B40 4B34 4B25 4B31 4B33 4B35 4B32,
- * unsigned 16-bit count. Primary DME first; bank 2 also tries DME 0x13. */
+/* S63 enhanced-DID misfire counters (public S63 PID table): cyl 1..8 =
+ * 4B23 4B40 4B34 4B25 4B31 4B33 4B35 4B32, unsigned 16-bit count.
+ * Car check 2026-12-31 (0.31.0): bank 2 answered in full, bank 1 only
+ * partially. 0.32.0: EVERY cylinder tries BOTH DMEs, own bank first
+ * (cyl 1-4: 0x12 then 0x13; cyl 5-8: 0x13 then 0x12, the order that
+ * answered), with a longer 2 s timeout - a slow first answer on the
+ * primary DME no longer leaves the cell at --. */
 const MISFIRE_DIDS = ['4B23','4B40','4B34','4B25','4B31','4B33','4B35','4B32'].map((did,i)=>{
-  const c=[{ecu:0x12,did,bytes:2,factor:1,offset:0,min:0,max:10000,timeoutMs:1200}];
-  if(i>=4)c.push({ecu:0x13,did,bytes:2,factor:1,offset:0,min:0,max:10000,timeoutMs:1200});
-  return c;
+  const own = i < 4 ? 0x12 : 0x13, other = i < 4 ? 0x13 : 0x12;
+  return [own, other].map((ecu)=>({ecu,did,bytes:2,factor:1,offset:0,min:0,max:10000,timeoutMs:2000}));
 });
+/* Poll order interleaves the banks (1,5,2,6,3,7,4,8) so a slow or
+ * silent DME cannot starve one whole bank of fresh counts. */
+const MISFIRE_ORDER = [0, 4, 1, 5, 2, 6, 3, 7];
 const MISFIRE_TID = 0x0B;      // preferred record: misfire count (unverified)
 const MISFIRE_MAX = 10000;     // plausibility cap for one cycle's count
 
@@ -612,10 +618,13 @@ const TRACK_PIDS = {
     ],
     voltage: [{ ecu: 0x12, obd: '42', bytes: 2, factor: 0.001, offset: 0, min: 6, max: 18 }],
     gearboxTemp: [
-        // EGS ZF 8HP: DA12 bits 0-15, raw-48 C (OBDb/dbforge, unverified here)
-        { ecu: 0x18, did: 'DA12', bytes: 2, factor: 1, offset: -48, min: -20, max: 160, timeoutMs: 1200 },
+        // EGS ZF 8HP: DA12 bits 0-15, raw-48 C. Answered on the car
+        // 2026-12-31 (35 C on Gauges) but a second discovery scan said
+        // unavailable: 2 s timeout + wake/retry in main.js (0.32.0).
+        { ecu: 0x18, did: 'DA12', bytes: 2, factor: 1, offset: -48, min: -20, max: 160, timeoutMs: 2000 },
         // S63 DME transmission temperature: unsigned char, 0.75*raw-48 C
-        { ecu: 0x12, did: '4650', bytes: 1, factor: 0.75, offset: -48, min: -20, max: 160, timeoutMs: 1200 },
+        { ecu: 0x12, did: '4650', bytes: 1, factor: 0.75, offset: -48, min: -20, max: 160, timeoutMs: 2000 },
+        { ecu: 0x13, did: '4650', bytes: 1, factor: 0.75, offset: -48, min: -20, max: 160, timeoutMs: 2000 },
     ],
     oilPressureBar: [
         // S63 DME 4436: actual oil pressure, absolute hPa, u16 -> gauge bar
@@ -1393,7 +1402,7 @@ module.exports = {
     GAUGE_SIGNALS, DEFAULT_GAUGE_SLOTS, gaugeSignal, normalizeGaugeSlots, cycleGaugeSlot, toggleGaugeSignal,
     STAR_AT, starsFor, DriftJudge, LaunchJudge,
     DRIFT_BONUSES, estimateDriftAngle, estimateYawRate,
-    MISFIRE_MIDS, MISFIRE_DIDS, MISFIRE_TID, misfireCountFromRecords, misfireLevel,
+    MISFIRE_MIDS, MISFIRE_DIDS, MISFIRE_ORDER, MISFIRE_TID, misfireCountFromRecords, misfireLevel,
     misfireState, demoMisfires,
     gaugeState, TRACK_PIDS, trackLevel,
     pidIat, pidBoostBar, pidRailBar, pidLambda, demoTrackData,

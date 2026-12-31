@@ -35,7 +35,7 @@ const path = require('path');
 const mgu = require('./kit/mgu');
 const Car = require('./kit/car');
 const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
-    TRACK_PIDS, pidBoostBar, MISFIRE_MIDS, MISFIRE_DIDS, misfireCountFromRecords,
+    TRACK_PIDS, pidBoostBar, MISFIRE_MIDS, MISFIRE_DIDS, MISFIRE_ORDER, misfireCountFromRecords,
     DISCOVERY_CAP, DISCOVERY_PIDS, DISCOVERY_BITMAPS, decodeSupportedPids,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
@@ -182,14 +182,47 @@ mgu.run({
         const freshDiag = () => {
             const now = Date.now(), out = {};
             Object.keys(diagVals).forEach((k) => {
-                if (now - diagVals[k].t < 5000) out[k] = diagVals[k].v;
+                // gearbox oil moves slowly and its EGS read can take a
+                // full timeout cycle: keep it 25 s so it does not
+                // flicker to -- between polls (0.32.0)
+                const ttl = k === 'gearboxTemp' ? 25000 : 8000;
+                if (now - diagVals[k].t < ttl) out[k] = diagVals[k].v;
             });
             out.boostBar = pidBoostBar(out.mapKpa, out.baroKpa);
             return out;
         };
         const freshMisfires = () => {
             const now = Date.now();
-            return misfireVals.map((e) => (e && now - e.t < 15000 ? e.v : null));
+            return misfireVals.map((e) => (e && now - e.t < 30000 ? e.v : null));
+        };
+        /* One cylinder, every read-only route (0.32.0): enhanced DID on
+         * both DMEs (own bank first), then OBD service 06 on both, then
+         * the UDS F6xx form of service 06 on both when deep=true
+         * (discovery retry). wake() first: ReadOnlyDiag skips a unit
+         * after 5 unanswered requests in a row, and bank 1 is asked
+         * after a long run of probes to 0x12 - that skip is the likely
+         * reason bank 1 read only partially on the car (2026-12-31)
+         * while bank 2 on the fresh 0x13 answered in full. */
+        const readMisfire = async (cyl, deep) => {
+            if (diagLink && diagLink.wake) { diagLink.wake(0x12); diagLink.wake(0x13); }
+            let count = null;
+            try { count = await diagReader.value('misfire' + cyl, MISFIRE_DIDS[cyl]); } catch (e) { count = null; }
+            const ecus = cyl < 4 ? [0x12, 0x13] : [0x13, 0x12];
+            for (const ecu of ecus) {
+                if (count !== null) break;
+                let records = null;
+                try { records = await diagReader.monitor(ecu, MISFIRE_MIDS[cyl]); } catch (e) { records = null; }
+                count = misfireCountFromRecords(records);
+            }
+            if (deep) {
+                for (const ecu of ecus) {
+                    if (count !== null) break;
+                    let records = null;
+                    try { records = await diagReader.monitor(ecu, MISFIRE_MIDS[cyl], true); } catch (e) { records = null; }
+                    count = misfireCountFromRecords(records);
+                }
+            }
+            return count;
         };
         const diagStep = guard('diagStep', async () => {
             const gen = diagGen;
@@ -201,6 +234,7 @@ mgu.run({
         const diagStepInner = guard('diagStepInner', async (gen) => {
             if (mode === 2 && !gaugesSub) {
                 const key = DIAG_KEYS[diagIdx % DIAG_KEYS.length]; diagIdx++;
+                if (key === 'gearboxTemp' && diagLink && diagLink.wake) diagLink.wake(0x18);
                 let v = null;
                 try { v = await diagReader.value(key, TRACK_PIDS[key]); }
                 catch (e) { v = null; }
@@ -232,19 +266,8 @@ mgu.run({
                     }
                 }
             } else if (mode === 2 && gaugesSub === 'misfires') {
-                const cyl = diagIdx % MISFIRE_MIDS.length; diagIdx++;
-                let count = null;
-                try { count = await diagReader.value('misfire' + cyl, MISFIRE_DIDS[cyl]); } catch (e) { count = null; }
-                if (count === null) {
-                    let records = null;
-                    try { records = await diagReader.monitor(0x12, MISFIRE_MIDS[cyl]); } catch (e) { records = null; }
-                    count = misfireCountFromRecords(records);
-                }
-                if (count === null && cyl >= 4) {
-                    let records = null;
-                    try { records = await diagReader.monitor(0x13, MISFIRE_MIDS[cyl]); } catch (e) { records = null; }
-                    count = misfireCountFromRecords(records);
-                }
+                const cyl = MISFIRE_ORDER[diagIdx % MISFIRE_ORDER.length]; diagIdx++;
+                const count = await readMisfire(cyl, false);
                 if (gen !== diagGen) return;               // screen left meanwhile
                 if (count !== null) misfireVals[cyl] = { v: count, t: Date.now() };
                 judge.misfires = freshMisfires();
@@ -279,7 +302,7 @@ mgu.run({
                     if (gen !== diagGen || mode !== 2) return;
                     diagStep();
                     diagTimer = setInterval(diagStep,
-                        gaugesSub === 'live' ? 90 : gaugesSub === 'misfires' ? 700 : 300);
+                        gaugesSub === 'live' ? 90 : gaugesSub === 'misfires' ? 400 : 300);
                 }, 900);
             }
         });
@@ -425,8 +448,18 @@ mgu.run({
                     ['oilPressureBar', 'oilPressure', (v) => v.toFixed(1) + 'bar'],
                 ]) {
                     if (!tick('בודק DID ' + key + '…')) return;
+                    // wake + one retry (0.32.0): gearbox temp read 35 C
+                    // on Gauges yet a second scan said unavailable -
+                    // the EGS had hit the silent-skip after earlier
+                    // unanswered probes.
+                    if (link.wake) { link.wake(0x18); link.wake(0x12); link.wake(0x13); }
                     let v = null;
                     try { v = await diagReader.value(key, TRACK_PIDS[key]); } catch (e) { v = null; }
+                    if (v === null) {
+                        if (link.wake) { link.wake(0x18); link.wake(0x12); link.wake(0x13); }
+                        await sleep(400);
+                        try { v = await diagReader.value(key, TRACK_PIDS[key]); } catch (e) { v = null; }
+                    }
                     report.dids[key] = v;
                     const pick = diagReader.pick[key];
                     const cand = TRACK_PIDS[key][pick || 0];
@@ -482,22 +515,29 @@ mgu.run({
                 for (let u = 0; u < engineUnits.length; u++) {
                     const ecu = engineUnits[u];
                     if (!tick('מיספיירים ECU ' + hex2(ecu) + '…')) return;
+                    if (link.wake) { link.wake(0x12); link.wake(0x13); }
                     let sup = null;
                     try { sup = await diagReader.supported(ecu, 0xA0); } catch (e) { sup = null; }
-                    let answered = 0; const counts = [];
                     const cyls = u === 0 ? [0,1,2,3] : [4,5,6,7];
-                    for (const cyl of cyls) {
-                        if (!tick('מיספיירים צילינדר ' + (cyl + 1) + '…')) return;
-                        let count = null;
-                        try { count = await diagReader.value('misfire' + cyl, MISFIRE_DIDS[cyl]); } catch (e) { count = null; }
-                        if (count === null) {
-                            let records = null;
-                            try { records = await diagReader.monitor(ecu, MISFIRE_MIDS[cyl]); } catch (e) { records = null; }
-                            count = misfireCountFromRecords(records);
-                        }
-                        counts.push(count);
-                        if (count !== null) answered++;
+                    const counts = [null, null, null, null];
+                    for (let i = 0; i < cyls.length; i++) {
+                        if (!tick('מיספיירים צילינדר ' + (cyls[i] + 1) + '…')) return;
+                        counts[i] = await readMisfire(cyls[i], false);
                     }
+                    /* Retry pass (0.32.0) for cylinders that stayed
+                     * silent: wake both DMEs (clears the silent-skip),
+                     * brief pause, reverse order, deep routes incl.
+                     * UDS F6xx service 06. */
+                    const missing = cyls.map((c, i) => i).filter((i) => counts[i] === null).reverse();
+                    if (missing.length) {
+                        if (link.wake) { link.wake(0x12); link.wake(0x13); }
+                        await sleep(400);
+                        for (const i of missing) {
+                            if (!tick('מיספיירים שוב צילינדר ' + (cyls[i] + 1) + '…')) return;
+                            counts[i] = await readMisfire(cyls[i], true);
+                        }
+                    }
+                    const answered = counts.filter((c) => c !== null).length;
                     report.misfires[hex2(ecu)] = { supported: sup, counts };
                     setRow(u === 0 ? 'misfire1' : 'misfire2',
                         answered === 4 ? 'found' : answered > 0 ? 'partial' : 'missing',
