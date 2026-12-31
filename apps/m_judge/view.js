@@ -162,7 +162,7 @@ function neonText(cv, str, x, y, size, core, glow, opts) {
     if (hasHebrew(str)) o.spacing = 0;   // letter-spacing looks wrong on Hebrew
     const d = Math.max(2, size * 0.045);
     [[-d, 0], [d, 0], [0, -d], [0, d], [-d, -d], [d, d]].forEach((off) =>
-        cv.text(s, x + off[0], y + off[1], size, alpha(glow, 0.30), o));
+        cv.text(s, x + off[0], y + off[1], size, alpha(glow, 0.18), o));
     cv.text(s, x, y, size, core, o);
 }
 function neonLine(cv, x0, y0, x1, y1, col) {
@@ -201,10 +201,6 @@ function header(cv, state) {
     if (d.demo) {
         cv.strokeRoundRect(268, 13, 72, 28, 5, 2, C.cyan);
         cv.text('DEMO', 304, 34, 19, C.cyanSoft, { align: 'center', font: 'bold', spacing: 2 });
-    }
-    if (d.gear !== undefined && d.gear !== null) {
-        label(cv, 'הילוך ' + (d.gear === 0 ? 'N/P' : d.gear < 0 ? 'R' : d.gear),
-            560, 38, 24, C.dim, 'right');
     }
     // right: M JUDGE + M stripes
     const stripesW = 54;
@@ -315,11 +311,12 @@ function arcPts(cx, cy, r, a0, a1, n) {
  * it reads as a wide, low straight rear view and at +-36 deg as a
  * rear three-quarter with the near flank, counter-steered front wheel,
  * L-shaped tail lights, quad exhausts and soft smoke streaming back. */
-function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase) {
+function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase, scale) {
+    scale = scale || 1;
     const A = angleSigned * Math.PI / 180;
     const F = [-Math.sin(A), Math.cos(A)];        // nose direction (world X,Y)
     const L = [-Math.cos(A), -Math.sin(A)];       // car's left (world X,Y)
-    const D = 520, HC = 240, FOC = 610, TH = 21 * Math.PI / 180;
+    const D = 520, HC = 240, FOC = 610 * scale, TH = 21 * Math.PI / 180;
     const COS = Math.cos(TH), SIN = Math.sin(TH);
     const OY = cy - 18;                            // optical centre
     // local (u,v,z) -> [screenX, screenY, cameraDepth]
@@ -367,10 +364,10 @@ function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase) {
     const quads = [];
     // material: base rgb, ambient, diffuse gain, rim rgb + strength
     const MAT = {
-        body: { c: [28, 30, 46], amb: 0.52, dif: 1.05, rim: [255, 46, 136], rimK: 0.55 },
-        bodyTop: { c: [20, 22, 36], amb: 0.58, dif: 1.1, rim: [0, 229, 255], rimK: 0.4 },
-        glass: { c: [8, 27, 46], amb: 0.55, dif: 1.15, rim: [125, 249, 255], rimK: 0.8 },
-        roof: { c: [40, 43, 62], amb: 0.68, dif: 1.05, rim: [255, 113, 206], rimK: 0.45 },
+        body: { c: [40, 44, 58], amb: 0.55, dif: 1.05, rim: [255, 46, 136], rimK: 0.28 },
+        bodyTop: { c: [30, 34, 48], amb: 0.62, dif: 1.1, rim: [0, 229, 255], rimK: 0.22 },
+        glass: { c: [12, 34, 56], amb: 0.6, dif: 1.15, rim: [125, 249, 255], rimK: 0.45 },
+        roof: { c: [46, 50, 66], amb: 0.7, dif: 1.05, rim: [255, 113, 206], rimK: 0.25 },
         dark: { c: [12, 13, 22], amb: 0.7, dif: 0.8, rim: [123, 47, 247], rimK: 0.35 },
     };
     function addQuad(p3, mat, force) {
@@ -449,21 +446,14 @@ function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase) {
             const bl = Math.sqrt(dx * dx + dy * dy) || 1;
             dx /= bl; dy /= bl;
             const len = Math.min(240, 140 + ang * 2.0);
-            // orange core only near the tyre, then soft layered smoke
-            for (let i = 0; i < 10; i++) {
-                const t = i / 10;
-                cv.circle(start[0] + dx * t * len * 0.34,
-                    start[1] + dy * t * len * 0.34,
-                    7 + t * 15, alpha(i % 2 ? C.orange : C.gold, 0.34 * (1 - t)));
-            }
-            for (let i = 0; i < 30; i++) {
-                const t = (i + phase) / 30;
+            // soft white smoke only (clean reference look)
+            for (let i = 0; i < 20; i++) {
+                const t = (i + phase) / 20;
                 const spread = (rnd(i * 11 + wi * 37) - 0.5) * 86 * t;
                 const px = start[0] + dx * t * len - dy * spread;
                 const py = start[1] + dy * t * len + dx * spread - t * 22;
                 const r = 7 + t * (23 + ang * 0.35) * Math.min(1.2, speed / 55);
-                cv.circle(px, py, r, alpha(i % 3 ? '#f4e9ff' : C.pinkSoft,
-                    0.22 * (1 - t) + 0.03));
+                cv.circle(px, py, r, alpha('#eef2f8', 0.11 * (1 - t) + 0.015));
             }
         });
     }
@@ -538,7 +528,7 @@ function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase) {
         return pts;
     };
     const stations = [];
-    for (let u = -184; u <= 184; u += 7.5) stations.push(u);
+    for (let u = -184; u <= 184; u += 5) stations.push(u);
     if (stations[stations.length - 1] < 184) stations.push(184);
     for (let s = 0; s < stations.length - 1; s++) {
         const u0 = stations[s], u1 = stations[s + 1];
@@ -563,7 +553,7 @@ function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase) {
         return pts;
     };
     const cabStations = [];
-    for (let u = -130; u <= 80; u += 7) cabStations.push(u);
+    for (let u = -130; u <= 80; u += 5) cabStations.push(u);
     if (cabStations[cabStations.length - 1] < 80) cabStations.push(80);
     for (let s = 0; s < cabStations.length - 1; s++) {
         const u0 = cabStations[s], u1 = cabStations[s + 1], um = (u0 + u1) / 2;
@@ -631,7 +621,6 @@ function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase) {
     }
     [-54, -41, 41, 54].forEach((v) => {                   // quad exhaust tips
         const e = P(-186, v, 10);
-        if (ang > 4 && speed > 10) cv.circle(e[0], e[1], 13, alpha(C.orange, 0.30));
         cv.circle(e[0], e[1], 6.4, '#3a3f52');
         cv.circle(e[0], e[1], 4.2, '#05060a');
     });
@@ -657,9 +646,9 @@ function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase) {
             crease.push([u, side * (prof(HW, u) * 1.005 + 0.8), prof(SHOULDER, u) - 2.5]);
             skirt.push([u, side * (prof(HW, u) * 0.94 + 0.8), 10.5]);
         }
-        path3(crease, 5, alpha(C.pink, 0.22));
-        path3(crease, 2.2, alpha(C.pinkSoft, 0.75));
-        path3(skirt, 4, alpha(C.cyan, 0.32));
+        path3(crease, 4, alpha(C.pink, 0.12));
+        path3(crease, 1.8, alpha(C.pinkSoft, 0.45));
+        path3(skirt, 3, alpha(C.cyan, 0.18));
         // door shutlines + handles (Gran Coupe: two doors per side)
         [52, -4, -72].forEach((u) => {
             path3([[u, side * (prof(HW, u) + 0.8), prof(SHOULDER, u) - 3],
@@ -679,7 +668,7 @@ function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase) {
         trim.push([-98, side * (prof(CABW, -98) * 0.97 + 0.8), prof(ROOF, -98) - 9]);
         trim.push([-106, side * (prof(CABW, -106) + 0.8), 51]);
         path3(trim, 4, alpha(C.cyan, 0.25));
-        path3(trim, 2.2, alpha(C.cyanSoft, 0.95));
+        path3(trim, 2, alpha(C.cyanSoft, 0.65));
         // B/C pillar divisions in the glass
         [-4, -70].forEach((u) => {
             line3([u, side * (prof(CABW, u) * 0.99 + 0.6), 50],
@@ -754,8 +743,6 @@ function drawDrift(cv, s) {
     const total = dr.sessionTotal !== undefined ? dr.sessionTotal : (dr.score || 0);
     // full-bleed scene wash over the backdrop: deep blue-purple at the top
     // to a pink/orange horizon glow, like the reference (no boxed panels)
-    cv.fill(ellipsePts(800, 392, 430, 96, 0, Math.PI * 2, 48), alpha(C.cyan, 0.06));
-    cv.fill(ellipsePts(800, 388, 330, 74, 0, Math.PI * 2, 48), alpha(C.pink, 0.10));
     // thin column dividers, as in the reference
     [404, 1196].forEach((x) => {
         cv.line(x, 140, x, 464, 2, alpha(C.cyanSoft, 0.35));
@@ -764,8 +751,6 @@ function drawDrift(cv, s) {
     /* ---- LEFT column: angle gauge, rows, history graph ---- */
     label(cv, 'זווית דריפט', 388, 152, 26, C.text, 'right');
     label(cv, 'אומדן', 388, 178, 19, C.cyanSoft, 'right');
-    cv.polyline(arcPts(66, 150, 11, 0, Math.PI * 2, 24), 2, alpha(C.dim, 0.8));
-    cv.text('i', 66, 157, 17, C.dim, { align: 'center', font: 'bold' });
     const gx = 218, gy = 264, gr = 86;
     cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.08, Math.PI * 1.92, 44), 12, '#12233dcc');
     cv.polyline(arcPts(gx, gy, gr - 13, Math.PI * 1.08, Math.PI * 1.92, 44), 2,
@@ -774,8 +759,8 @@ function drawDrift(cv, s) {
     const aNeedle = Math.PI * 1.5 - frac * Math.PI * 0.42;
     if (Math.abs(frac) > 0.01) {
         cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.5, aNeedle, 26), 12,
-            angle >= 35 ? C.orange : C.pink);
-        cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.5, aNeedle, 26), 5, C.gold);
+            C.cyan);
+        cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.5, aNeedle, 26), 5, C.cyanSoft);
     }
     [-60, -30, 0, 30, 60].forEach((deg) => {
         const a = Math.PI * 1.5 - (deg / 60) * Math.PI * 0.42;
@@ -784,34 +769,21 @@ function drawDrift(cv, s) {
             Math.abs(deg) === 60 ? C.red : C.dim);
         cv.text(String(Math.abs(deg)), gx + (gr + 24) * Math.cos(a),
             gy + (gr + 24) * Math.sin(a) + 7, 19,
-            Math.abs(deg) === 30 ? C.gold : C.faint, { align: 'center', font: 'num' });
+            C.faint, { align: 'center', font: 'num' });
     });
-    neonText(cv, fmt(angle, 0) + '°', gx, gy + 22, 68,
-        angle >= 35 ? C.gold : '#ffffff', C.orange, { align: 'center', font: 'num' });
-    label(cv, dr.direction === 'left' ? 'אף שמאלה'
-        : dr.direction === 'right' ? 'אף ימינה' : 'ישר',
-        gx, gy + 52, 23, C.dim, 'center');
-    const rowsL = [
-        ['הגה נגדי', '--'],
-        ['סיבוב', dr.yawRate === null || dr.yawRate === undefined
-            ? '--' : fmt(Math.abs(dr.yawRate), 0) + '°/שנ׳'],
-        ['G לרוחב', fmt(Math.abs(dr.sideG !== undefined ? dr.sideG : dr.smoothG || 0), 2) + ' g'],
-    ];
-    rowsL.forEach((r, i) => {
-        const y = 352 + i * 28;
-        label(cv, r[0], 388, y, 22, C.dim, 'right');
-        cv.text(visual(r[1]), 56, y + 2, 26, r[1] === '--' ? C.faint : C.text,
-            { align: 'left', font: 'bold' });
-    });
+    neonText(cv, fmt(angle, 0) + '°', gx, gy + 26, 76,
+        '#ffffff', C.cyan, { align: 'center', font: 'num' });
+    cv.line(52, 348, 388, 348, 2, alpha(C.cyanSoft, 0.30));
+    neonText(cv, fmt(Math.abs(dr.sideG !== undefined ? dr.sideG : dr.smoothG || 0), 2) + ' g',
+        56, 396, 40, '#ffffff', C.cyan, { align: 'left', font: 'num' });
     // angle-history bar graph (orange/red bars, reference bottom-left)
     const hist = dr.angleHistory || [];
-    cv.line(52, 460, 388, 460, 2, alpha(C.dim, 0.55));
+    cv.line(52, 452, 388, 452, 2, alpha(C.dim, 0.4));
     hist.slice(-42).forEach((h, i) => {
-        const bh = Math.min(46, Math.abs(h) / 60 * 46);
+        const bh = Math.min(34, Math.abs(h) / 60 * 34);
         if (bh < 2) return;
         const x = 56 + i * 7.9;
-        cv.fillRect(x, 460 - bh, 6, bh,
-            Math.abs(h) >= 40 ? C.red : Math.abs(h) >= 25 ? C.orange : C.gold);
+        cv.fillRect(x, 452 - bh, 6, bh, alpha(C.cyan, 0.85));
     });
 
     /* ---- CENTRE: points / summary card, ellipse dial, 3D car ---- */
@@ -838,35 +810,24 @@ function drawDrift(cv, s) {
             summary.newRecord ? C.gold : C.dim, 'right');
     };
     if (!summary) {
-        label(cv, 'נקודות', 548, 168, 22, C.dim, 'right');
-        neonText(cv, fmtThousands(total), 682, 186, 60, '#ffffff', C.pink,
+        cv.line(470, 166, 620, 166, 2, alpha(C.pink, 0.55));
+        cv.line(980, 166, 1130, 166, 2, alpha(C.cyan, 0.55));
+        neonText(cv, fmtThousands(total), 740, 188, 64, '#ffffff', C.cyan,
             { align: 'center', font: 'num' });
-        cv.rampRect(540, 198, 290, 4, 2, [C.orange, C.gold, C.pink]);
         const mult = dr.multiplier || 1;
-        cv.circle(862, 166, 31, alpha(C.gold, 0.25));
-        cv.circle(862, 166, 26, '#050a14e6');
-        cv.strokeRoundRect(836, 140, 52, 52, 26, 3, C.gold);
-        neonText(cv, 'x' + mult, 862, 180, 32, C.gold, C.orange,
+        cv.circle(892, 166, 31, alpha(C.gold, 0.25));
+        cv.circle(892, 166, 26, '#050a14e6');
+        cv.strokeRoundRect(866, 140, 52, 52, 26, 3, C.gold);
+        neonText(cv, 'x' + mult, 892, 180, 32, C.gold, C.orange,
             { align: 'center', font: 'num' });
-        const bonuses = (dr.bonuses || []).filter((b) => b.age === undefined || b.age < 8);
-        if (bonuses.length) {
-            bonuses.slice(-2).forEach((b, i) => {
-                const y = 158 + i * 28;
-                cv.fillRect(1172, y - 16, 4, 20, C.orange);
-                label(cv, b.label + ' +' + b.points, 1162, y, 22, C.gold, 'right');
-            });
-        } else {
-            label(cv, dr.active ? 'החלקה נוכחית ' + fmtThousands(dr.score || 0) + ' נק׳'
-                : 'החלק מעל 25 קמ״ש כדי לצבור', 1162, 172, 22, C.dim, 'right');
-        }
     }
     // perspective ellipse dial with degree ticks
     const ex = 800, ey = 366, erx = 352, ery = 94;
-    cv.fill(ellipsePts(ex, ey, erx, ery, 0, Math.PI * 2, 64), alpha(C.purple, 0.16));
-    [1, 0.78, 0.55].forEach((k, i) => {
-        cv.polyline(ellipsePts(ex, ey, erx * k, ery * k, 0, Math.PI * 2, 64),
-            i === 0 ? 2.5 : 1.5, alpha(i === 0 ? C.cyanSoft : C.pink, i === 0 ? 0.8 : 0.4));
-    });
+    cv.polyline(ellipsePts(ex, ey, erx, ery, Math.PI * 0.5, Math.PI * 1.5, 40), 5, alpha(C.cyan, 0.30));
+    cv.polyline(ellipsePts(ex, ey, erx, ery, Math.PI * 0.5, Math.PI * 1.5, 40), 2.5, C.cyan);
+    cv.polyline(ellipsePts(ex, ey, erx, ery, -Math.PI * 0.5, Math.PI * 0.5, 40), 5, alpha(C.pink, 0.30));
+    cv.polyline(ellipsePts(ex, ey, erx, ery, -Math.PI * 0.5, Math.PI * 0.5, 40), 2.5, C.pink);
+    cv.polyline(ellipsePts(ex, ey, erx * 0.82, ery * 0.82, 0, Math.PI * 2, 64), 1.2, alpha(C.cyanSoft, 0.22));
     for (let deg = -90; deg <= 90; deg += 15) {
         const a = (deg - 90) * Math.PI / 180;
         const x0 = ex + erx * Math.cos(a), y0 = ey + ery * Math.sin(a);
@@ -879,46 +840,37 @@ function drawDrift(cv, s) {
                 18, C.faint, { align: 'center', font: 'num' });
         }
     }
-    drawDriftCar3D(cv, ex, 330, signed, speed, ((dr.duration || 0) * 2.5) % 1);
+    drawDriftCar3D(cv, ex, 322, signed, speed, ((dr.duration || 0) * 2.5) % 1, 1.14);
     drawSummaryCard();   // after the car: card text never clipped by the roof
-    // small pill at the ellipse bottom (DSC/DTC state unknown: דריפט)
-    cv.roundRect(724, 446, 152, 30, 15, '#14042bd9');
-    cv.strokeRoundRect(724, 446, 152, 30, 15, 2, alpha(C.cyanSoft, 0.7));
-    label(cv, 'דריפט', 800, 468, 20, C.dim, 'center');
 
     /* ---- RIGHT column: speed, tyre slip, held steady ---- */
-    label(cv, 'מהירות', 1552, 160, 24, C.cyanSoft, 'right');
-    cv.polyline(arcPts(1238, 150, 11, 0, Math.PI * 2, 24), 2, alpha(C.dim, 0.8));
-    cv.text('i', 1238, 157, 17, C.dim, { align: 'center', font: 'bold' });
-    neonText(cv, fmt(speed, 0), 1462, 228, 80, '#ffffff', C.cyan,
+    neonText(cv, fmt(speed, 0), 1462, 212, 84, '#ffffff', C.cyan,
         { align: 'right', font: 'num' });
-    label(cv, 'קמ״ש', 1552, 228, 24, C.dim, 'right');
-    cv.line(1228, 244, 1552, 244, 2, alpha(C.dim, 0.45));
-    label(cv, 'החלקת צמיגים - אומדן', 1552, 272, 21, C.cyanSoft, 'right');
+    label(cv, 'קמ״ש', 1552, 212, 26, C.dim, 'right');
+    cv.line(1228, 232, 1552, 232, 2, alpha(C.dim, 0.4));
     const slipRows = [
         ['קדמי', dr.frontSlip || 0, C.cyan],
-        ['אחורי', dr.rearSlip || 0, C.orange],
+        ['אחורי', dr.rearSlip || 0, C.pink],
     ];
     slipRows.forEach((r, i) => {
-        const y = 302 + i * 40;
+        const y = 282 + i * 52;
         label(cv, r[0], 1552, y, 22, C.dim, 'right');
         cv.text(fmt(r[1], 0) + '°', 1228, y + 2, 26,
             r[1] >= 35 ? C.gold : C.text, { align: 'left', font: 'bold' });
         const bw = 324, f = Math.max(0, Math.min(1, r[1] / 60));
-        cv.roundRect(1228, y + 10, bw, 7, 3, '#12233dcc');
-        if (f > 0) cv.rampRect(1228 + bw - Math.max(7, bw * f), y + 10,
-            Math.max(7, bw * f), 7, 3, [r[2], C.gold, C.pink], 1228, bw);
+        cv.roundRect(1228, y + 12, bw, 6, 3, '#12233dcc');
+        if (f > 0) cv.roundRect(1228 + bw - Math.max(6, bw * f), y + 12,
+            Math.max(6, bw * f), 6, 3, r[2]);
     });
-    label(cv, 'יציבות ' + fmt((dr.heldSteady || 0) * 100, 0) + '%', 1552, 398, 24, C.text, 'right');
+    cv.line(1228, 392, 1552, 392, 2, alpha(C.dim, 0.4));
+    label(cv, 'יציבות', 1552, 424, 24, C.dim, 'right');
+    neonText(cv, fmt((dr.heldSteady || 0) * 100, 0) + '%', 1228, 428, 38, '#ffffff', C.cyan, { align: 'left', font: 'num' });
     const segs = 12, filled = Math.round((dr.heldSteady || 0) * segs);
     for (let i = 0; i < segs; i++) {
         const x = 1552 - (i + 1) * 26 + 4;
-        cv.roundRect(x, 408, 20, 11, 3,
-            i < filled ? (i < 3 ? C.green : C.cyan) : '#1c2c47');
+        cv.roundRect(x, 440, 20, 10, 3,
+            i < filled ? C.cyan : '#1c2c47');
     }
-    label(cv, 'מיטבי ' + fmt((dr.heldBest || 0) * 100, 0) + '%', 1552, 446, 21, C.dim, 'right');
-    label(cv, 'שיא נסיעה ' + fmtThousands(dr.sessionBest || 0), 1228, 446, 21, C.gold, 'left');
-    footer(cv, s, 'אומדן זווית לפי G ומהירות. הגה נגדי -- עד אות הגה.', true);
 }
 
 function launchPanel(cv, x, title, running, last, best, accent) {
@@ -969,8 +921,8 @@ function gaugesRects() {
         // 0.11.1: two sub-page buttons side by side in the bottom row,
         // left of the shrunken rpm panel (RTL: rpm at the right edge,
         // then מיספיירים, then לייב דאטה)
-        misfires: { x: 812, y: 392, w: 330, h: 62 },
-        live: { x: 458, y: 392, w: 330, h: 62 },
+        misfires: { x: 812, y: 428, w: 330, h: 64 },
+        live: { x: 458, y: 428, w: 330, h: 64 },
         back: { x: 48, y: 140, w: 340, h: 64 },
     };
 }
@@ -1075,7 +1027,7 @@ function waveform(cv, x, y, w, accent, seed) {
     for (let i = 0; i < n; i++) {
         const t = i / n;
         const h = 4 + 15 * Math.abs(Math.sin(t * 9 + seed) * Math.sin(t * 3.1 + seed * 2));
-        cv.fillRect(x + i * (w / n), y - h, w / n - 2.5, h, alpha(accent, 0.85));
+        cv.fillRect(x + i * (w / n), y - h, w / n - 2.5, h, alpha(accent, 0.7));
     }
 }
 function bigValue(cv, value, unit, cx, y, size, col, accent) {
@@ -1096,7 +1048,7 @@ function drawGauges(cv, s) {
     const g = s.gauges || {}, lv = g.levels || {};
     const colOf = (level) => LEVEL_COL[level] || C.text;
     // column dividers (reference: boost/oil-pressure | car | gearbox/charge)
-    [408, 1192].forEach((x) => cv.line(x, 122, x, 458, 2, alpha(C.cyanSoft, 0.30)));
+    [408, 1192].forEach((x) => cv.line(x, 122, x, 500, 2, alpha(C.cyanSoft, 0.28)));
 
     /* LEFT: boost arc + oil pressure */
     label(cv, 'גדישה', 208, 148, 28, C.text, 'center');
@@ -1106,7 +1058,7 @@ function drawGauges(cv, s) {
     cv.line(36, 292, 380, 292, 2, alpha(C.cyanSoft, 0.30));
     label(cv, 'לחץ שמן', 208, 326, 28, C.text, 'center');
     bigValue(cv, fmt(g.oilPressureBar, 1), 'bar', 208, 392, 72, colOf(lv.oilPressureBar), C.cyan);
-    waveform(cv, 48, 448, 320, C.cyan, 1.3);
+    waveform(cv, 48, 478, 320, C.cyan, 1.3);
 
     /* RIGHT: gearbox-oil arc + charge-air temperature */
     label(cv, 'שמן גיר', 1392, 148, 28, C.text, 'center');
@@ -1115,20 +1067,20 @@ function drawGauges(cv, s) {
     cv.line(1220, 292, 1564, 292, 2, alpha(C.cyanSoft, 0.30));
     label(cv, 'טמפרטורת קולר', 1392, 326, 28, C.text, 'center');
     bigValue(cv, fmt(g.chargeAir, 0), '°C', 1392, 392, 72, colOf(lv.chargeAir), C.cyan);
-    waveform(cv, 1232, 448, 320, C.cyan, 4.1);
+    waveform(cv, 1232, 478, 320, C.cyan, 4.1);
 
     /* CENTRE: coolant + engine oil over the car on its neon ring */
     label(cv, 'נוזל קירור', 620, 150, 27, C.text, 'center');
-    bigValue(cv, fmt(g.coolant, 0), '°C', 620, 222, 88, colOf(lv.coolant), C.cyan);
+    bigValue(cv, fmt(g.coolant, 0), '°C', 620, 224, 96, colOf(lv.coolant), C.cyan);
     label(cv, 'שמן מנוע', 980, 150, 27, C.text, 'center');
-    bigValue(cv, fmt(g.oil, 0), '°C', 980, 222, 88, colOf(lv.oil), C.amber);
+    bigValue(cv, fmt(g.oil, 0), '°C', 980, 224, 96, colOf(lv.oil), C.amber);
     cv.line(800, 132, 800, 210, 2, alpha(C.cyanSoft, 0.30));
     // neon ring: cyan left half, pink right half (reference)
-    cv.polyline(ellipsePts(800, 356, 330, 62, Math.PI * 0.5, Math.PI * 1.5, 40), 6, alpha(C.cyan, 0.35));
-    cv.polyline(ellipsePts(800, 356, 330, 62, Math.PI * 0.5, Math.PI * 1.5, 40), 3, C.cyan);
-    cv.polyline(ellipsePts(800, 356, 330, 62, -Math.PI * 0.5, Math.PI * 0.5, 40), 6, alpha(C.pink, 0.35));
-    cv.polyline(ellipsePts(800, 356, 330, 62, -Math.PI * 0.5, Math.PI * 0.5, 40), 3, C.pink);
-    drawDriftCar3D(cv, 800, 300, 24, 0, 0);
+    cv.polyline(ellipsePts(800, 372, 344, 58, Math.PI * 0.5, Math.PI * 1.5, 40), 6, alpha(C.cyan, 0.30));
+    cv.polyline(ellipsePts(800, 372, 344, 58, Math.PI * 0.5, Math.PI * 1.5, 40), 2.5, C.cyan);
+    cv.polyline(ellipsePts(800, 372, 344, 58, -Math.PI * 0.5, Math.PI * 0.5, 40), 6, alpha(C.pink, 0.30));
+    cv.polyline(ellipsePts(800, 372, 344, 58, -Math.PI * 0.5, Math.PI * 0.5, 40), 2.5, C.pink);
+    drawDriftCar3D(cv, 800, 300, 24, 0, 0, 1.24);
     // sub-page buttons under the car (reference)
     const mb = gaugesRects().misfires, lb = gaugesRects().live;
     const mLevel = s.misfires && s.misfires.level;
@@ -1144,25 +1096,6 @@ function drawGauges(cv, s) {
         cv.text('<', r.x + 26, r.y + 42, 40, b[2], { align: 'center', font: 'bold' });
     });
 
-    /* BOTTOM STRIP: rpm / gear / fuel rail / lambda / knock stay visible */
-    cv.line(16, 466, 1584, 466, 2, alpha(C.cyanSoft, 0.30));
-    const strip = [
-        ['סל״ד', fmt(g.rpm, 0), '', g.rpm !== null && g.rpm !== undefined &&
-            g.rpm >= (g.redline || 7200) - 300 ? C.red : C.text],
-        ['הילוך', g.gear === null || g.gear === undefined ? '--'
-            : g.gear === 0 ? 'N/P' : g.gear < 0 ? 'R' : String(g.gear), '', C.text],
-        ['לחץ דלק', fmt(g.fuelRailBar, 0), 'bar', colOf(lv.fuelRailBar)],
-        ['למדה', fmt(g.lambda, 2), '', colOf(lv.lambda)],
-        ['נוק', g.knockDeg === null || g.knockDeg === undefined ? '--' : fmt(g.knockDeg, 1),
-            '°', colOf(lv.knockDeg)],
-    ];
-    strip.forEach((c, i) => {
-        const cx = 16 + (4 - i) * 314 + 157;   // RTL: rpm at the right
-        if (i > 0) cv.line(cx + 157, 474, cx + 157, 510, 1.5, alpha(C.cyanSoft, 0.22));
-        label(cv, c[0], cx, 488, 19, C.dim, 'center');
-        neonText(cv, c[1] + (c[2] ? ' ' + c[2] : ''), cx, 514, 32, c[3], C.cyan,
-            { align: 'center', font: 'bold' });
-    });
 }
 
 /* Live Data (0.11.0, sub-page inside Gauges since 0.11.1): full live table of every readable signal, grouped
