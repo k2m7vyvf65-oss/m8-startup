@@ -1904,11 +1904,15 @@ function drawDyno(cv, s) {
     const peakTqRpm = (d.peakTorqueKgm || 0) >= (all.bestDynoTorqueKgm || 0) ? d.peakTorqueRpm : all.bestDynoTorqueRpm;
     const blue = '#1E9BFF', red = '#FF2E3E', yellow = '#FFD21F';
     const card = (x, w, accent) => uiCard(cv, x, 118, w, 318, accent);
-    // left: live hp
+    // left: live hp (blue, right) + live torque (red, left)
     card(40, 430, blue);
-    uiHe(cv, 255, 162, 'כ״ס חי', 30, blue);
-    uiNum(cv, 255, 310, String(Math.round(d.hp || 0)), 150, blue);
-    uiHe(cv, 255, 362, 'כ״ס', 34, blue);
+    cv.line(255, 140, 255, 372, 1.5, alpha(UI.cyan, 0.35));
+    uiHe(cv, 362, 162, 'כ״ס חי', 30, blue);
+    uiNum(cv, 362, 302, String(Math.round(d.hp || 0)), 104, blue);
+    uiHe(cv, 362, 352, 'כ״ס', 32, blue);
+    uiHe(cv, 147, 162, 'מומנט חי', 30, red);
+    uiNum(cv, 147, 302, fmt(d.torqueKgm || 0, 0), 104, red);
+    uiHe(cv, 147, 352, 'קג״מ', 32, red);
     uiHe(cv, 455, 410, 'סל״ד', 25, yellow, 'right');
     uiNum(cv, 385, 410, fmt(data.rpm, 0), 27, yellow, 'right');
     uiNum(cv, 60, 410, 'gear ' + fmt(data.gear, 0) + ' · ' + fmt(data.speed, 0) + ' km/h', 25, UI.dim, 'left');
