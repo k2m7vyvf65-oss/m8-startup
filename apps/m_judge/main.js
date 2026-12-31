@@ -169,6 +169,7 @@ mgu.run({
         let gaugesSub = null; // Gauges sub-page: null | 'misfires' | 'live' | 'selection' (0.26.0)
         let diarySub = null;  // Diary sub-page: null | 'settings' (0.12.0)
         const liveUi = { group: 'all', page: 0 }; // Live Data filter/page
+        const dynoUi = { message: '', until: 0 }; // dyno שמירה/השוואה toast (0.44.0: was never declared - every post-splash frame threw ReferenceError and the catch sent a black backdrop; QR log 2026-12-31)
         let latest = judge.snapshot(Date.now());
         car.onSample(guard('sample', (data, t) => {
             latest = judge.feed(data, t);
