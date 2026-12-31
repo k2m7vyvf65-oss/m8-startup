@@ -24,7 +24,7 @@
  * polyline, fill, text, textWidth. Node 8 compatible.
  */
 const { visual, hasHebrew } = require('./hebrew');
-const { LIVE_GROUPS, liveRowsForGroup, livePage } = require('./logic');
+const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots } = require('./logic');
 const W = 1600, H = 520;
 /* Photoreal car picture (0.15.0): cropped from the owner reference render,
  * embedded in carimage.js (premultiplied RGBA, zlib+base64, lazy inflate).
@@ -924,7 +924,45 @@ function drawDrift(cv, s) {
             num(xy[0], xy[1] + 6, Math.abs(i) + '°', 19, i < 0 ? UI.blue : '#FFADE4');
         }
     }
+    // 0.24.0 dynamic tyre smoke: white plume from the rear tyres that
+    // grows/spreads with estimated slip angle + speed and fades out with
+    // no slide. Bounded (~34 soft circles max, no allocation-heavy work)
+    // for the GPU/Node 8 renderer; drawn behind the car image with a few
+    // faint wisps in front of the tyre bases, clear of the side numbers.
+    const smokeAngle = F(dr.angleSigned) ? Math.abs(dr.angleSigned)
+        : (F(dr.rearSlip) ? Math.abs(dr.rearSlip) : null);
+    const smokeSpeed = F(dr.speed) ? dr.speed
+        : (s.data && F(s.data.speed) ? s.data.speed : null);
+    const smokeK = smokeAngle === null || smokeSpeed === null ? 0
+        : clampN((smokeAngle - 4) / 34, 0, 1) *
+            clampN((smokeSpeed - 8) / 52, 0, 1);
+    const smokeDir = F(dr.angleSigned) && dr.angleSigned < 0 ? -1 : 1;
+    const drawSmoke = (front) => {
+        if (smokeK <= 0.01) return;
+        const phase = (Date.now() % 2400) / 2400;
+        const count = front ? 12 : Math.round(12 + smokeK * 22);
+        // rear contact patches on the ring image (760x253 at 420,215)
+        [[700, 408], [905, 404]].forEach((origin, wi) => {
+            for (let i = 0; i < count; i++) {
+                const t = (i / count + phase * (0.55 + smokeK * 0.7) +
+                    rnd(i * 17 + wi * 41) * 0.05) % 1;
+                const travel = (70 + smokeK * 210) * t;
+                const spread = (rnd(i * 29 + wi * 53) - 0.5) *
+                    (26 + smokeK * 150) * t;
+                const x = origin[0] + smokeDir * travel * 0.82 + spread * 0.35;
+                const y = origin[1] + travel * 0.30 + spread * 0.22 -
+                    t * (10 + smokeK * 26);
+                if (x < 418 || x > 1182 || y < 238 || y > 502) continue;
+                const r = (8 + t * (26 + smokeK * 52)) * (front ? 0.7 : 1);
+                const a = (front ? 0.16 : 0.30) * smokeK *
+                    Math.sin(Math.PI * Math.min(1, t * 1.12));
+                if (a > 0.004) cv.circle(x, y, r, alpha('#f4f7fb', a));
+            }
+        });
+    };
+    drawSmoke(false);
     if (!drawRingImage(cv, 420, 215, 760, 253)) drawCarImage(cv, 420, 215, 760, 253);
+    drawSmoke(true);
 
     // left: signed angle gauge (negative = left), lateral G + history
     const angle = F(dr.angleSigned) ? -dr.angleSigned : null;
@@ -1087,6 +1125,27 @@ function drawLaunch(cv, s) {
         line(800 + sign * 294, 120, 800 + sign * 294, 497, c, 1, 0.45);
     });
     if (!drawRearImage(cv, 632, 192, 336, 224)) drawCarImage(cv, 632, 192, 336, 224);
+    // 0.24.0 drag-strip start lights, vertical tree left of the car (clear of
+    // every number): ready/idle = red-red, running/done = green,
+    // offline = all dim. Synced to the measurement state only.
+    {
+        const redOn = state === 'ready' || state === 'idle';
+        const greenOn = state === 'running' || state === 'done';
+        cv.roundRect(524, 118, 52, 168, 26, '#04070df2');
+        cv.strokeRoundRect(524, 118, 52, 168, 26, 1.6, alpha(UI.cyan, 0.45));
+        [[150, '#FF2E4D', redOn], [202, '#FF2E4D', redOn],
+            [254, '#2DFF7A', greenOn]].forEach((lamp) => {
+            const y = lamp[0], c = lamp[1], on = lamp[2];
+            cv.circle(550, y, 17, '#101826');
+            if (on) {
+                cv.circle(550, y, 21, alpha(c, 0.20));
+                cv.circle(550, y, 15, c);
+                cv.circle(546, y - 5, 5, alpha('#ffffff', 0.75));
+            } else {
+                cv.circle(550, y, 15, alpha(c, 0.14));
+            }
+        });
+    }
     num(814, 178, speed === null ? '–' : String(Math.round(speed)), 86, UI.white, 'right');
     he(870, 170, 'קמ״ש', 23, dim2);
     line(567, 443, 1033, 443, UI.blue, 1, 0.36);
@@ -1148,6 +1207,15 @@ function gaugesRects() {
         // then מיספיירים, then לייב דאטה)
         misfires: { x: 814, y: 430, w: 312, h: 76 },
         live: { x: 474, y: 430, w: 312, h: 76 },
+        // 0.24.0 selectable gauge slots (tap cycles the signal)
+        slots: [
+            { x: 408, y: 100, w: 384, h: 122 },   // top-left
+            { x: 808, y: 100, w: 384, h: 122 },   // top-right
+            { x: 12, y: 100, w: 372, h: 204 },    // left arc
+            { x: 12, y: 306, w: 372, h: 158 },    // left lower
+            { x: 1216, y: 100, w: 372, h: 204 },  // right arc
+            { x: 1216, y: 306, w: 372, h: 158 },  // right lower
+        ],
         back: { x: 48, y: 140, w: 340, h: 64 },
     };
 }
@@ -1462,10 +1530,17 @@ function drawGauges(cv, s) {
     for (let i = 0; i < 10; i++) cv.line(412, 241 + i * i * 2.2, 1188, 241 + i * i * 2.2, 1, alpha('#147ACA', 0.14));
     if (!drawRingImage(cv, 452, 194, 696, 232)) drawCarImage(cv, 452, 194, 696, 232);
     cv.line(800, 112, 800, 202, 1.5, alpha(UI.cyan, 0.66));
-    uiHe(cv, 640, 126, 'נוזל קירור', 25);
-    uiHe(cv, 973, 126, 'שמן מנוע', 25);
-    uiValue(cv, 632, 207, g.coolant, 0, '°C', 100, 43, UI.cyan, lv.coolant);
-    uiValue(cv, 974, 207, g.oil, 0, '°C', 100, 43, UI.gold, lv.oil);
+    // 0.24.0 selectable signals per gauge slot (tap cycles, saved)
+    const slots = normalizeGaugeSlots(s.settings && s.settings.gaugeSlots)
+        .map((key) => {
+            const m = gaugeSignal(key), v = g[key];
+            return { m, v, lv: lv[key],
+                frac: isFinite(v) ? Math.max(0, Math.min(1, (v - m.lo) / (m.hi - m.lo))) : null };
+        });
+    uiHe(cv, 640, 126, slots[0].m.label, 25);
+    uiHe(cv, 973, 126, slots[1].m.label, 25);
+    uiValue(cv, 632, 207, slots[0].v, slots[0].m.digits, slots[0].m.unit, 100, 43, UI.cyan, slots[0].lv);
+    uiValue(cv, 974, 207, slots[1].v, slots[1].m.digits, slots[1].m.unit, 100, 43, UI.gold, slots[1].lv);
     const icon = (x, y, pts, c, w) => {
         for (let j = 1; j < pts.length; j++)
             cv.line(x + pts[j - 1][0], y + pts[j - 1][1], x + pts[j][0], y + pts[j][1], w || 2.6, c);
@@ -1477,13 +1552,17 @@ function drawGauges(cv, s) {
     cv.line(861, 111, 861, 120, 3, UI.gold);
     cv.line(854, 111, 868, 111, 3, UI.gold);
     cv.fill([[888, 123], [884, 130], [886, 133], [890, 133], [892, 130]], UI.gold);
-    uiSide(cv, 196, 'גדישה', g.boostBar, 2, 'bar',
-        isFinite(g.boostBar) ? g.boostBar / 2.2 : null,
-        'לחץ שמן', g.oilPressureBar, 1, 'bar',
-        g.oilHistory || gaugeHist.oil, lv.boostBar, lv.oilPressureBar);
-    uiSide(cv, 1404, 'שמן גיר', g.gearboxTemp, 0, '°C', g.gearboxFrac,
-        'טמפרטורת קולר', g.chargeAir, 0, '°C',
-        g.coolerHistory || gaugeHist.cooler, lv.gearboxTemp, lv.chargeAir);
+    uiSide(cv, 196, slots[2].m.label, slots[2].v, slots[2].m.digits, slots[2].m.unit,
+        slots[2].frac,
+        slots[3].m.label, slots[3].v, slots[3].m.digits, slots[3].m.unit,
+        slots[3].m.key === 'oilPressureBar' ? (g.oilHistory || gaugeHist.oil) : null,
+        slots[2].lv, slots[3].lv);
+    uiSide(cv, 1404, slots[4].m.label, slots[4].v, slots[4].m.digits, slots[4].m.unit,
+        slots[4].frac,
+        slots[5].m.label, slots[5].v, slots[5].m.digits, slots[5].m.unit,
+        slots[5].m.key === 'chargeAir' ? (g.coolerHistory || gaugeHist.cooler) : null,
+        slots[4].lv, slots[5].lv);
+    uiHe(cv, 800, 514, 'לחץ על שעון להחלפת נתון', 14, '#5f7d99');
     [{ id: 'live', label: 'לייב דאטה', x: 474, col: UI.cyan },
      { id: 'misfires', label: 'מיספיירים', x: 814, col: UI.blue }].forEach((b, i) => {
         cv.roundRect(b.x, 430, 312, 76, 10, '#03162A');
@@ -1937,6 +2016,57 @@ function drawFaults(cv, s) {
     he(1462, 494, 'פירוט מלא ב־', 19, dim2);
 }
 
+
+/* Splash (0.24.0): ~1.6s opening - the three M stripes sweep in, the
+ * car fades up and its lights flare on, then main.js lands on Gauges.
+ * t = 0..1 progress. Tap / any mode button skips it (main.js). */
+function drawSplash(cv, t) {
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const ease = (v) => { v = clamp01(v); return 1 - Math.pow(1 - v, 3); };
+    cv.fillRect(0, 0, W, H, UI.bg);
+    // floor grid + neon ring glow under the car
+    for (let i = -10; i <= 10; i++)
+        cv.line(800 + i * 22, 330, 800 + i * 46, 505, 1, alpha('#116BBF', 0.16));
+    for (let i = 0; i < 8; i++)
+        cv.line(380, 336 + i * i * 3.4, 1220, 336 + i * i * 3.4, 1, alpha('#147ACA', 0.15));
+    // M stripes sweep in from the left, staggered, above the title
+    ['#0db9fd', '#1d4bc1', '#fa1d3b'].forEach((c, i) => {
+        const k = ease((t - i * 0.10) / 0.38);
+        if (k <= 0) return;
+        const x = 478 + i * 62 - (1 - k) * 520, w = 46 * k;
+        cv.fill([[x, 96], [x + w, 96], [x + w - 34, 158], [x - 34, 158]], alpha(c, 0.95));
+    });
+    const titleK = ease((t - 0.18) / 0.4);
+    if (titleK > 0) {
+        uiNum(cv, 912 + (1 - titleK) * 60, 150, 'M JUDGE', 84,
+            alpha(UI.white, titleK));
+        cv.line(800 - 330 * titleK, 172, 800 + 330 * titleK, 172, 3,
+            alpha(UI.cyan, 0.8 * titleK));
+    }
+    // car rises/fades in
+    const carK = ease((t - 0.25) / 0.45);
+    if (carK > 0) {
+        const y = 205 + (1 - carK) * 26;
+        if (!drawRingImage(cv, 452, y, 696, 232)) drawCarImage(cv, 452, y, 696, 232);
+        // headlights flare on near the end: twin white-blue bursts +
+        // beams spilling forward (left) from the nose
+        const lampK = ease((t - 0.62) / 0.22);
+        if (lampK > 0) {
+            [[634, y + 108]].forEach((pt) => {
+                cv.fill([[pt[0], pt[1] - 7], [pt[0] - 240 * lampK, pt[1] + 26],
+                    [pt[0] - 240 * lampK, pt[1] + 66], [pt[0], pt[1] + 9]],
+                    alpha('#bfe9ff', 0.13 * lampK));
+                cv.circle(pt[0], pt[1], 19 * lampK, alpha('#9fdcff', 0.30 * lampK));
+                cv.circle(pt[0], pt[1], 9 * lampK, alpha('#ffffff', 0.9 * lampK));
+                cv.circle(pt[0], pt[1], 6 * lampK, '#ffffff');
+            });
+            // tail-light glow answers at the rear
+            cv.circle(982, y + 124, 16 * lampK, alpha('#ff2e4d', 0.35 * lampK));
+            cv.circle(982, y + 124, 6 * lampK, alpha('#ff5d78', 0.9 * lampK));
+        }
+    }
+}
+
 const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
@@ -1946,4 +2076,4 @@ function draw(cv, state) {
     DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);
 }
 
-module.exports = { draw, tabRects, gaugesRects, liveRects, settingsRects, discoveryRects, faultsRects, FAULTS_PER_PAGE, MODES, W, H };
+module.exports = { draw, drawSplash, tabRects, gaugesRects, liveRects, settingsRects, discoveryRects, faultsRects, FAULTS_PER_PAGE, MODES, W, H };

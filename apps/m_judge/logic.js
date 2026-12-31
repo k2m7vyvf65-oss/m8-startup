@@ -74,6 +74,42 @@ const SETTING_LIMITS = {
     redline:      { min: 5000, max: 9000, step: 100 },
 };
 const DRIVES = ['awd', 'rwd'];
+/* Selectable gauge signals (0.24.0): tap a gauge to cycle its signal.
+ * Slots: [top-left, top-right, left arc, left lower, right arc, right
+ * lower] - defaults are the reference layout. Persisted in settings. */
+const GAUGE_SIGNALS = [
+    { key: 'coolant', label: 'נוזל קירור', digits: 0, unit: '°C', lo: 50, hi: 130 },
+    { key: 'oil', label: 'שמן מנוע', digits: 0, unit: '°C', lo: 50, hi: 150 },
+    { key: 'boostBar', label: 'גדישה', digits: 2, unit: 'bar', lo: 0, hi: 2.2 },
+    { key: 'oilPressureBar', label: 'לחץ שמן', digits: 1, unit: 'bar', lo: 0, hi: 6 },
+    { key: 'gearboxTemp', label: 'שמן גיר', digits: 0, unit: '°C', lo: 50, hi: 140 },
+    { key: 'chargeAir', label: 'טמפרטורת קולר', digits: 0, unit: '°C', lo: 0, hi: 80 },
+    { key: 'fuelRailBar', label: 'לחץ דלק', digits: 0, unit: 'bar', lo: 0, hi: 250 },
+    { key: 'lambda', label: 'למדה', digits: 2, unit: '', lo: 0.7, hi: 1.1 },
+    { key: 'knockDeg', label: 'נוק', digits: 1, unit: '°', lo: 0, hi: 10 },
+    { key: 'rpm', label: 'סל״ד', digits: 0, unit: '', lo: 0, hi: 8000 },
+    { key: 'speed', label: 'מהירות', digits: 0, unit: 'קמ״ש', lo: 0, hi: 300 },
+    { key: 'torque', label: 'מומנט', digits: 0, unit: 'Nm', lo: 0, hi: 1000 },
+];
+const DEFAULT_GAUGE_SLOTS = ['coolant', 'oil', 'boostBar', 'oilPressureBar', 'gearboxTemp', 'chargeAir'];
+function gaugeSignal(key) {
+    for (let i = 0; i < GAUGE_SIGNALS.length; i++)
+        if (GAUGE_SIGNALS[i].key === key) return GAUGE_SIGNALS[i];
+    return GAUGE_SIGNALS[0];
+}
+function normalizeGaugeSlots(saved) {
+    const arr = Array.isArray(saved) ? saved : [];
+    return DEFAULT_GAUGE_SLOTS.map((dflt, i) =>
+        GAUGE_SIGNALS.some((g) => g.key === arr[i]) ? arr[i] : dflt);
+}
+/** Tap on gauge slot i: cycle to the next signal. New settings object. */
+function cycleGaugeSlot(settings, slot) {
+    const cur = normalizeSettings(settings);
+    const i = Math.max(0, Math.min(5, slot | 0));
+    const keys = GAUGE_SIGNALS.map((g) => g.key);
+    cur.gaugeSlots[i] = keys[(keys.indexOf(cur.gaugeSlots[i]) + 1) % keys.length];
+    return cur;
+}
 
 function defaultSettings(model) {
     const name = MODEL_SPECS[model] ? model : 'M8';
@@ -81,6 +117,7 @@ function defaultSettings(model) {
     return {
         model: name, weightKg: spec.weightKg, driverFuelKg: 100,
         powerHp: spec.powerHp, redline: spec.redline, drive: spec.drive,
+        gaugeSlots: DEFAULT_GAUGE_SLOTS.slice(),
     };
 }
 
@@ -93,6 +130,7 @@ function normalizeSettings(saved, fallbackModel) {
         if (v !== null) out[key] = clamp(Math.round(v / lim.step) * lim.step, lim.min, lim.max);
     });
     if (DRIVES.indexOf(s.drive) >= 0) out.drive = s.drive;
+    out.gaugeSlots = normalizeGaugeSlots(s.gaugeSlots);
     return out;
 }
 
@@ -108,6 +146,7 @@ function adjustSetting(settings, key, dir) {
         const next = MODEL_NAMES[(i + d + MODEL_NAMES.length) % MODEL_NAMES.length];
         const out = defaultSettings(next);
         out.driverFuelKg = cur.driverFuelKg;
+        out.gaugeSlots = cur.gaugeSlots;
         return out;
     }
     if (key === 'drive') {
@@ -609,6 +648,7 @@ function gaugeState(d, model, diag, settings) {
     const frac = (v, lo, hi) => (v === null ? null : clamp((v - lo) / (hi - lo), 0, 1));
     const g = {
         rpm, redline, rpmFrac: frac(rpm, 0, redline + 800),
+        speed: num(d.speed), torque: num(d.torque),
         gear: (d.gear === undefined ? null : d.gear),
         oil: num(d.oil), coolant: num(d.coolant),
         chargeAir: num(diag.chargeAir), gearboxTemp: num(diag.gearboxTemp),
@@ -1251,6 +1291,7 @@ class Judge {
 module.exports = {
     MODELS, MODEL_NAMES, MODEL_SPECS, SETTING_LIMITS,
     defaultSettings, normalizeSettings, adjustSetting, settingsState,
+    GAUGE_SIGNALS, DEFAULT_GAUGE_SLOTS, gaugeSignal, normalizeGaugeSlots, cycleGaugeSlot,
     STAR_AT, starsFor, DriftJudge, LaunchJudge,
     DRIFT_BONUSES, estimateDriftAngle, estimateYawRate,
     MISFIRE_MIDS, MISFIRE_TID, misfireCountFromRecords, misfireLevel,

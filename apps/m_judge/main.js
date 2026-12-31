@@ -40,7 +40,7 @@ const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults,
-    LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage } = require('./logic');
+    LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage, cycleGaugeSlot } = require('./logic');
 const { Diag } = require('./kit/diag');
 const { ECU } = require('./kit/ecus');
 const { ReadOnlyDiag } = require('./kit/readonly-diag');
@@ -130,6 +130,7 @@ mgu.run({
                 // HMI model change loads that model's defaults, like in-app
                 const next = defaultSettings(value);
                 next.driverFuelKg = judge.settings.driverFuelKg;
+                next.gaugeSlots = judge.settings.gaugeSlots;
                 applySettings(next, true);
             } else {
                 const next = Object.assign({}, judge.settings);
@@ -139,6 +140,10 @@ mgu.run({
         }));
 
         let mode = 2; // open on Track Gauges (0.8.0 default)
+        // 0.24.0 short splash (~1.6s, M stripes + headlights), then
+        // Gauges; any tap / mode button skips it - never delays use.
+        const splashT0 = Date.now();
+        let splashDone = false;
         let gaugesSub = null; // Gauges sub-page: null | 'misfires' | 'live'
         let diarySub = null;  // Diary sub-page: null | 'settings' (0.12.0)
         const liveUi = { group: 'all', page: 0 }; // Live Data filter/page
@@ -519,6 +524,7 @@ mgu.run({
 
         /* ---------- mode switching: bar buttons + tap on the tabs ---------- */
         const setMode = (i) => {
+            splashDone = true;
             if (mode !== i && (mode === 4 || mode === 5)) stopScans();
             mode = i;
             gaugesSub = null;   // any top tab lands on the mode itself
@@ -548,6 +554,7 @@ mgu.run({
         }
         if (ctx.onTap) {
             ctx.onTap(guard('tap', (x, y) => {
+                if (!splashDone) { splashDone = true; return; }
                 const rects = view.tabRects();
                 for (let i = 0; i < rects.length; i++) {
                     const r = rects[i];
@@ -556,6 +563,15 @@ mgu.run({
                     }
                 }
                 const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+                if (mode === 2 && !gaugesSub) {
+                    const slotRects = view.gaugesRects().slots || [];
+                    for (let si = 0; si < slotRects.length; si++) {
+                        if (inRect(slotRects[si])) {
+                            applySettings(cycleGaugeSlot(judge.settings, si), false);
+                            return;
+                        }
+                    }
+                }
                 if (mode === 2 && !gaugesSub && inRect(view.gaugesRects().misfires)) {
                     setGaugesSub('misfires'); return;
                 }
@@ -619,6 +635,12 @@ mgu.run({
             // refresh the snapshot clock so running timers tick between samples
             latest = judge.snapshot(Date.now());
             const cv = ctx.canvas(W, H);
+            const splashT = (Date.now() - splashT0) / 1600;
+            if (!splashDone && splashT < 1) {
+                view.drawSplash(cv, splashT);
+                return ui.image('MAIN_GFX', cv);
+            }
+            splashDone = true;
             view.draw(cv, {
                 mode, gaugesSub, diarySub, settingsPage: diarySub === 'settings',
                 misfirePage: gaugesSub === 'misfires',
