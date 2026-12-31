@@ -26,6 +26,33 @@
 const { visual, hasHebrew } = require('./hebrew');
 const { LIVE_GROUPS, liveRowsForGroup, livePage } = require('./logic');
 const W = 1600, H = 520;
+/* Photoreal car picture (0.15.0): cropped from the owner reference render,
+ * embedded in carimage.js (premultiplied RGBA, zlib+base64, lazy inflate).
+ * Recorder path uses a GPU picture; software Canvas blends the same pixels. */
+let makePicture = null;
+try { makePicture = require('./kit/record').makePicture; }
+catch (e) { try { makePicture = require('../../kit/runtime/record').makePicture; } catch (e2) { /* software only */ } }
+let carPic = null, carRGBA = null;
+function carPixels() {
+    if (!carRGBA) {
+        const img = require('./carimage');
+        carRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
+        carRGBA.w = img.width; carRGBA.h = img.height;
+    }
+    return carRGBA;
+}
+function drawCarImage(cv, x, y, w, h) {
+    try {
+        if (cv.picture && makePicture) {
+            if (!carPic) { const px = carPixels(); carPic = makePicture(px.w, px.h, () => px); }
+            cv.picture(carPic, x, y, w, h, 0);
+        } else if (cv.drawPicture) {
+            const px = carPixels();
+            cv.drawPicture(px, px.w, px.h, x, y, w, h, 1, null);
+        } else { drawDriftCar3D(cv, x + w / 2, y + h / 2, 24, 0, 0, 1.24); }
+    } catch (e) { drawDriftCar3D(cv, x + w / 2, y + h / 2, 24, 0, 0, 1.24); }
+}
+
 const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'יומן', 'גילוי', 'תקלות'];
 const C = {
     // Vice City palette
@@ -840,7 +867,7 @@ function drawDrift(cv, s) {
                 18, C.faint, { align: 'center', font: 'num' });
         }
     }
-    drawDriftCar3D(cv, ex, 322, signed, speed, ((dr.duration || 0) * 2.5) % 1, 1.14);
+    drawCarImage(cv, ex - 372 + signed * 1.6, 218, 744, 243); // photo car, slides with angle
     drawSummaryCard();   // after the car: card text never clipped by the roof
 
     /* ---- RIGHT column: speed, tyre slip, held steady ---- */
@@ -1075,12 +1102,7 @@ function drawGauges(cv, s) {
     label(cv, 'שמן מנוע', 980, 150, 27, C.text, 'center');
     bigValue(cv, fmt(g.oil, 0), '°C', 980, 224, 96, colOf(lv.oil), C.amber);
     cv.line(800, 132, 800, 210, 2, alpha(C.cyanSoft, 0.30));
-    // neon ring: cyan left half, pink right half (reference)
-    cv.polyline(ellipsePts(800, 372, 344, 58, Math.PI * 0.5, Math.PI * 1.5, 40), 6, alpha(C.cyan, 0.30));
-    cv.polyline(ellipsePts(800, 372, 344, 58, Math.PI * 0.5, Math.PI * 1.5, 40), 2.5, C.cyan);
-    cv.polyline(ellipsePts(800, 372, 344, 58, -Math.PI * 0.5, Math.PI * 0.5, 40), 6, alpha(C.pink, 0.30));
-    cv.polyline(ellipsePts(800, 372, 344, 58, -Math.PI * 0.5, Math.PI * 0.5, 40), 2.5, C.pink);
-    drawDriftCar3D(cv, 800, 300, 24, 0, 0, 1.24);
+    drawCarImage(cv, 428, 190, 744, 243); // photo car + neon ring (reference)
     // sub-page buttons under the car (reference)
     const mb = gaugesRects().misfires, lb = gaugesRects().live;
     const mLevel = s.misfires && s.misfires.level;
