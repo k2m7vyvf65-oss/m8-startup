@@ -24,7 +24,7 @@
  * polyline, fill, text, textWidth. Node 8 compatible.
  */
 const { visual, hasHebrew } = require('./hebrew');
-const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots, GAUGE_SIGNALS } = require('./logic');
+const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots, GAUGE_SIGNALS, visibleFaults } = require('./logic');
 const W = 1600, H = 520;
 /* Photoreal car picture (0.15.0): cropped from the owner reference render,
  * embedded in carimage.js (premultiplied RGBA, zlib+base64, lazy inflate).
@@ -2126,7 +2126,8 @@ function drawFaultScan(cv, s, f) {
 function drawFaults(cv, s) {
     const f = s.faults || { phase: 'idle', progress: 0, step: '', list: [], total: null, page: 0, units: 0 };
     if (f.phase === 'running') { drawFaultScan(cv, s, f); return; }
-    const list = f.list || [];
+    // 0.28.0: only active/confirmed/pending are shown (stored/no-status hidden)
+    const list = visibleFaults(f.list || []);
     const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
     const page = Math.max(0, Math.min(f.page || 0, pages - 1));
     const running = f.phase === 'running';
@@ -2193,7 +2194,6 @@ function drawFaults(cv, s) {
         he(pos, 360, labels[k], 18, cols[k]);
         if (k < 2) line(pos - 57, 303, pos - 57, 361, UI.blue, 1, 0.23);
     }
-    if (counts[3]) { he(226, 386, 'ללא סטטוס מזוהה', 16, dim2); num(131, 386, String(counts[3]), 18, dim2); }
     const rects = faultsRects();
     cv.roundRect(rects.button.x, rects.button.y, rects.button.w, rects.button.h, 9,
         running ? '#122235' : '#05304A');
@@ -2258,7 +2258,7 @@ function drawFaults(cv, s) {
             he(551, y + 34, r.statusHe || labels[idx], 20, accent);
         });
     } else {
-        he(995, 334, done ? 'לא נמצאו תקלות ביחידות שנסרקו'
+        he(995, 334, done ? 'אין תקלות פעילות, מאושרות או ממתינות'
             : running ? 'ממתין לסיום הסריקה'
             : f.message ? f.message
             : f.phase === 'stopped' ? 'לא התקבלו תוצאות סריקה · נסה שוב'
@@ -2421,7 +2421,7 @@ function registerTargets(cv, state) {
             t(fr.scanStop, () => a.faults(), 'faults-stop');
         } else {
             t(fr.button, () => a.faults(), 'faults-read');
-            const pages = Math.max(1, Math.ceil((f.list || []).length / FAULTS_PER_PAGE));
+            const pages = Math.max(1, Math.ceil(visibleFaults(f.list || []).length / FAULTS_PER_PAGE));
             if (pages > 1) {
                 t(fr.next, () => a.faultsNext(), 'faults-next');
                 t(fr.prev, () => a.faultsPrev(), 'faults-prev');

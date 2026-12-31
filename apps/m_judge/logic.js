@@ -905,6 +905,33 @@ function formatDtc(b0, b1) {
     return letter + d1 + hex(b0) + hex(b1 >> 4) + hex(b1);
 }
 
+/* Owner request (0.28.0): Faults shows only faults that actually popped -
+ * active (testFailed 0x01, red), confirmed (0x08) and pending (0x04,
+ * yellow). Stored / warning-only / no-status records (2,897 of 2,949 on
+ * the owner's M8) are hidden, and the summary counts the filtered list.
+ * The same bits are the 19 02 request mask, so units that honour it never
+ * send the stored catalogue at all; visibleFaults() still filters units
+ * that ignore the mask. */
+const FAULT_STATUS_MASK = 0x0D;   // testFailed | pendingDTC | confirmedDTC
+function faultVisible(f) {
+    if (!f) return false;
+    if (typeof f.status === 'number') return (f.status & FAULT_STATUS_MASK) !== 0;
+    return f.statusHe === 'פעיל' || f.statusHe === 'מאושר' || f.statusHe === 'ממתין';
+}
+function faultRank(f) {
+    const s = typeof f.status === 'number' ? f.status : 0;
+    if ((s & 0x01) || f.statusHe === 'פעיל') return 0;
+    if ((s & 0x08) || f.statusHe === 'מאושר') return 1;
+    return 2;
+}
+/** Filtered + sorted (active, confirmed, pending; then ECU/code) copy. */
+function visibleFaults(list) {
+    return (list || []).filter(faultVisible).slice().sort((a, b) =>
+        faultRank(a) - faultRank(b) ||
+        ((a.ecu || 0) - (b.ecu || 0)) ||
+        String(a.raw || a.code || '').localeCompare(String(b.raw || b.code || '')));
+}
+
 /** Hebrew status label from a UDS DTC status byte (ISO 14229 bits). */
 function dtcStatusHe(status) {
     const s = status & 0xFF;
@@ -1354,6 +1381,7 @@ module.exports = {
     decodeSupportedPids, discoveryWorstCase, parkedCheck,
     decodeDiscoveryPid, discoveryRows, discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, formatDtc, dtcStatusHe, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
+    FAULT_STATUS_MASK, faultVisible, visibleFaults,
     LIVE_GROUPS, LIVE_PER_PAGE, LIVE_SIGNALS, LIVE_PIDS, LIVE_FAST, LIVE_POLL_ORDER,
     decodeLivePid, liveRowsForGroup, livePage, LiveData, demoLiveValues, demoLiveState,
 };

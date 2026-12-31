@@ -40,6 +40,7 @@ const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
+    FAULT_STATUS_MASK, visibleFaults,
     LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage, cycleGaugeSlot, toggleGaugeSignal } = require('./logic');
 const { Diag } = require('./kit/diag');
 const { ECU } = require('./kit/ecus');
@@ -276,7 +277,7 @@ mgu.run({
          * 03, 07 pass; 14 clear and everything else is blocked in code.
          * Leaving the screen stops the scan. Demo never asks the car. */
         const discovery = { phase: 'idle', progress: 0, step: '', rows: discoveryRows(), code: '' };
-        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null };
+        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0 };
         let scanStop = false, scanGen = 0, faultDiag = null;
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const ensureLink = () => {
@@ -485,9 +486,11 @@ mgu.run({
          * interface, so every diagnostic request failed with "no SOME/IP
          * config for ...InternalTasu" (now declared in app.json signals).
          * Here: init() is awaited and a failed proxy is retried on the
-         * next scan instead of being kept broken, a unit that refuses the
-         * 0xFF status mask is retried with 0x0C (confirmed+pending, the
-         * mask BMW's own tooling uses), engine units fall back to OBD
+         * next scan instead of being kept broken, the request mask is
+         * FAULT_STATUS_MASK 0x0D (active+pending+confirmed only, 0.28.0:
+         * stored/no-status records are not shown), a unit that refuses it
+         * is retried with 0xFF and visibleFaults() filters the reply,
+         * engine units fall back to OBD
          * 03/07, and the outcome always carries a clear Hebrew status
          * (faultOutcome) - no units / no answer is a failure with a next
          * step, never "done, no faults". */
@@ -510,7 +513,7 @@ mgu.run({
             if (!scanGate(faults)) return;
             const gen = ++scanGen; scanStop = false;
             faults.phase = 'running'; faults.progress = 0; faults.list = []; faults.message = '';
-            faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null;
+            faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0;
             const demo = !!(latest.data && latest.data.demo);
             if (demo) {
                 const steps = ['מחפש יחידות…', 'קורא תקלות ממחשב מנוע…', 'קורא תקלות מגיר…'];
@@ -550,14 +553,14 @@ mgu.run({
                     const ecu = addrs[i];
                     faults.step = 'קורא תקלות ECU ' + hex2(ecu) + '…';
                     faults.progress = 0.05 + 0.95 * (i / Math.max(1, addrs.length));
-                    let list = null, via = '19 02 FF', nrc = null;
-                    let reply = await faultRequest(ecu, 0x19, [0x02, 0xFF]).catch(() => null);
+                    let list = null, via = '19 02 0D', nrc = null;
+                    let reply = await faultRequest(ecu, 0x19, [0x02, FAULT_STATUS_MASK]).catch(() => null);
                     list = parseDtcReport(reply);
                     if (list === null && reply && reply[0] === 0x7F) {
-                        // refused the 0xFF mask: retry confirmed+pending (0x0C)
+                        // refused the filtered mask: retry all, filter locally
                         nrc = reply[2];
-                        via = '19 02 0C';
-                        reply = await faultRequest(ecu, 0x19, [0x02, 0x0C]).catch(() => null);
+                        via = '19 02 FF';
+                        reply = await faultRequest(ecu, 0x19, [0x02, 0xFF]).catch(() => null);
                         list = parseDtcReport(reply);
                         if (list === null && reply && reply[0] === 0x7F) nrc = reply[2];
                     }
@@ -573,24 +576,28 @@ mgu.run({
                         }
                         if (answered) list = obd;   // a refusal/no-answer stays null, not "0 faults"
                     }
+                    const shown = list ? visibleFaults(list) : null;
+                    if (list) faults.hidden += list.length - shown.length;
                     report.units.push({ ecu: hex2(ecu), name: ECU[ecu] || '', via, nrc,
-                        answered: list !== null, count: list ? list.length : null });
+                        answered: list !== null, count: shown ? shown.length : null,
+                        hidden: list ? list.length - shown.length : null });
                     if (list !== null) faults.scanned++;
-                    if (list) {
-                        list.forEach((f) => {
+                    if (shown) {
+                        shown.forEach((f) => {
                             const row = { ecu, name: ECU[ecu] || '', code: f.code, raw: f.raw, status: f.status, statusHe: f.statusHe };
                             faults.list.push(row); report.faults.push(row);
                         });
                     }
                     await sleep(60);   // polite pacing between units
                 }
+                faults.list = visibleFaults(faults.list);   // active/confirmed/pending, sorted
                 faults.total = faults.list.length;
                 faults.progress = 1;
                 const outcome = faultOutcome(faults.units, faults.scanned);
                 faults.phase = outcome.phase; faults.message = outcome.message; faults.step = '';
-                report.total = faults.total; report.scanned = faults.scanned; report.message = outcome.message;
+                report.total = faults.total; report.hidden = faults.hidden; report.scanned = faults.scanned; report.message = outcome.message;
                 saveJson('m_judge_faults.json', report);
-                log.info('faults ' + outcome.phase + ' total ' + faults.total +
+                log.info('faults ' + outcome.phase + ' shown ' + faults.total + ' hidden ' + faults.hidden +
                     ' scanned ' + faults.scanned + '/' + faults.units +
                     (outcome.message ? ' - ' + outcome.message : ''));
             } catch (e) {
@@ -663,7 +670,7 @@ mgu.run({
             discovery: guard('actDiscovery', () => runDiscovery()),
             faults: guard('actFaults', () => runFaults()),
             faultsNext: guard('actFaultsNext', () => {
-                const pages = Math.max(1, Math.ceil(faults.list.length / view.FAULTS_PER_PAGE));
+                const pages = Math.max(1, Math.ceil(visibleFaults(faults.list).length / view.FAULTS_PER_PAGE));
                 faults.page = Math.min(pages - 1, faults.page + 1);
             }),
             faultsPrev: guard('actFaultsPrev', () => { faults.page = Math.max(0, faults.page - 1); }),
@@ -766,6 +773,11 @@ mgu.run({
             latest = judge.snapshot(now);
             const cv = ctx.canvas(W, H);
             const fullH = H + (cv.extra || 0);
+            // 0.28.0: pin reaches even when extra is momentarily 0 (renderer
+            // not own() that frame): record.js only marked extraUsed for a
+            // non-zero extra, so placement toggled oyTop<->oyMid and the
+            // whole screen jumped. This page always reaches down.
+            cv.extraUsed = true;
             const splashT = (now - splashT0) / 1600;
             if (!splashDone && splashT < 1) {
                 view.drawSplash(cv, splashT, { model: model(), fullH, demo: !!(latest.data && latest.data.demo) });
