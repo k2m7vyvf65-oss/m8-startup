@@ -53,6 +53,33 @@ function drawCarImage(cv, x, y, w, h) {
     } catch (e) { drawDriftCar3D(cv, x + w / 2, y + h / 2, 24, 0, 0, 1.24); }
 }
 
+/* Full gauges background (0.18.0): the owner reference render itself -
+ * header, tabs, gauges, car and buttons - with demo numbers painted
+ * out (gaugesbg.js). Live values + arcs are drawn over it below. */
+let bgPic = null, bgRGBA = null;
+function bgPixels() {
+    if (!bgRGBA) {
+        const img = require('./gaugesbg');
+        bgRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
+        bgRGBA.w = img.width; bgRGBA.h = img.height;
+    }
+    return bgRGBA;
+}
+function drawGaugesBg(cv) {
+    try {
+        if (cv.picture && makePicture) {
+            if (!bgPic) { const px = bgPixels(); bgPic = makePicture(px.w, px.h, () => px); }
+            cv.picture(bgPic, 0, 0, W, H, 0);
+            return true;
+        } else if (cv.drawPicture) {
+            const px = bgPixels();
+            cv.drawPicture(px, px.w, px.h, 0, 0, W, H, 1, null);
+            return true;
+        }
+    } catch (e) { /* fall through to vector gauges */ }
+    return false;
+}
+
 const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'יומן', 'גילוי', 'תקלות'];
 const C = {
     // Vice City palette
@@ -948,8 +975,8 @@ function gaugesRects() {
         // 0.11.1: two sub-page buttons side by side in the bottom row,
         // left of the shrunken rpm panel (RTL: rpm at the right edge,
         // then מיספיירים, then לייב דאטה)
-        misfires: { x: 812, y: 428, w: 330, h: 64 },
-        live: { x: 458, y: 428, w: 330, h: 64 },
+        misfires: { x: 800, y: 443, w: 260, h: 59 },
+        live: { x: 521, y: 443, w: 261, h: 59 },
         back: { x: 48, y: 140, w: 340, h: 64 },
     };
 }
@@ -1130,67 +1157,70 @@ function bigValue(cv, value, unit, cx, y, size, col, accent) {
     }
 }
 
+function ellipseArc(cv, cx, cy, rx, ry, frac, accent) {
+    // live arc over the reference image arc (elliptical, like the render):
+    // dark groove covers the static demo arc, gradient value arc on top
+    const A0 = Math.PI, A1 = Math.PI * 2;
+    const pts = (a0, a1, n, sx, sy) => ellipsePts(cx, cy, rx * (sx || 1), ry * (sy || 1), a0, a1, n);
+    [22, 15].forEach((w, i) =>
+        cv.polyline(pts(A0, A1, 56), w, alpha(accent, 0.05 + i * 0.04)));
+    cv.polyline(pts(A0, A1, 56), 13, '#081222');
+    cv.polyline(pts(A0, A1, 56, 0.965, 0.94), 2, alpha(C.cyanSoft, 0.18));
+    for (let i = 0; i <= 40; i++) {
+        const a = A0 + i / 40 * Math.PI, major = i % 5 === 0;
+        cv.line(cx + (rx + 9) * Math.cos(a), cy + (ry + 7) * Math.sin(a),
+            cx + (rx + (major ? 20 : 14)) * Math.cos(a),
+            cy + (ry + (major ? 15 : 11)) * Math.sin(a), major ? 2.5 : 1.5,
+            alpha(C.cyanSoft, major ? 0.8 : 0.35));
+    }
+    if (frac !== null && frac !== undefined && frac > 0) {
+        const f = Math.min(1, frac), segs = 36;
+        const seg = (w, colFn) => {
+            for (let i = 0; i < segs; i++) {
+                const t0 = i / segs * f, t1 = (i + 1) / segs * f;
+                cv.polyline(pts(A0 + t0 * Math.PI, A0 + t1 * Math.PI, 3), w, colFn(i / segs));
+            }
+        };
+        seg(18, (t) => alpha(mixHex(C.mDark, accent, t), 0.16));
+        seg(11, (t) => alpha(mixHex(C.blue, accent, t), 0.38));
+        seg(6.5, (t) => mixHex(C.blue, mixHex(accent, '#ffffff', 0.55), t));
+        const ea = A0 + f * Math.PI;
+        const ex = cx + rx * Math.cos(ea), ey = cy + ry * Math.sin(ea);
+        cv.circle(ex, ey, 12, alpha(accent, 0.18));
+        cv.circle(ex, ey, 7, alpha(accent, 0.38));
+        cv.circle(ex, ey, 4, '#ffffff');
+    }
+    cv.circle(cx - rx, cy, 5, alpha(C.cyanSoft, 0.55));
+}
+
 function drawGauges(cv, s) {
     if (s.gaugesSub === 'misfires' || s.misfirePage) { drawMisfirePage(cv, s); return; }
     if (s.gaugesSub === 'live' || s.livePage) { drawLive(cv, s); return; }
     const g = s.gauges || {}, lv = g.levels || {};
     const colOf = (level) => LEVEL_COL[level] || C.text;
-    // column dividers (reference: boost/oil-pressure | car | gearbox/charge)
-    [408, 1192].forEach((x) => { for (let i = 0; i < 12; i++)
-        cv.line(x, 122 + i * 32, x, 122 + (i + 1) * 32, 2,
-            alpha(C.cyanSoft, 0.05 + 0.24 * Math.sin(i / 11 * Math.PI))); });
-
-    /* LEFT: boost arc + oil pressure */
-    label(cv, 'גדישה', 208, 148, 28, C.text, 'center');
-    arcGauge(cv, 208, 280, 100,
+    if (!drawGaugesBg(cv)) { header(cv, s); }
+    // DEMO badge only when demo data (painted out of the background)
+    if (s.data && s.data.demo) {
+        cv.strokeRoundRect(218, 8, 84, 32, 6, 2, C.cyan);
+        cv.text('DEMO', 260, 31, 20, C.cyanSoft, { align: 'center', font: 'bold', spacing: 2 });
+    }
+    // live arcs over the static demo arcs
+    ellipseArc(cv, 230, 280, 160, 118,
         g.boostBar === null || g.boostBar === undefined ? null : g.boostBar / 2.2, C.cyan);
-    bigValue(cv, fmt(g.boostBar, 2), 'bar', 208, 280, 76, colOf(lv.boostBar), C.cyan);
-    cv.line(36, 292, 380, 292, 2, alpha(C.cyanSoft, 0.30));
-    label(cv, 'לחץ שמן', 208, 326, 28, C.text, 'center');
-    bigValue(cv, fmt(g.oilPressureBar, 1), 'bar', 208, 392, 72, colOf(lv.oilPressureBar), C.cyan);
-    waveform(cv, 48, 478, 320, C.cyan, 1.3);
-
-    /* RIGHT: gearbox-oil arc + charge-air temperature */
-    label(cv, 'שמן גיר', 1392, 148, 28, C.text, 'center');
-    arcGauge(cv, 1392, 280, 100, g.gearboxFrac, C.cyan);
-    bigValue(cv, fmt(g.gearboxTemp, 0), '°C', 1392, 280, 76, colOf(lv.gearboxTemp), C.cyan);
-    cv.line(1220, 292, 1564, 292, 2, alpha(C.cyanSoft, 0.30));
-    label(cv, 'טמפרטורת קולר', 1392, 326, 28, C.text, 'center');
-    bigValue(cv, fmt(g.chargeAir, 0), '°C', 1392, 392, 72, colOf(lv.chargeAir), C.cyan);
-    waveform(cv, 1232, 478, 320, C.cyan, 4.1);
-
-    /* CENTRE: coolant + engine oil over the car on its neon ring.
-     * 0.17.0: car drawn FIRST and a touch smaller, then glass readouts
-     * on top, so label + number + unit are fully readable with no
-     * overlap from the car body or the icons. */
-    drawCarImage(cv, 458, 202, 684, 223); // photo car + neon ring (reference)
-    [[448, C.cyan], [832, C.amber]].forEach((p) => {
-        cv.roundRect(p[0], 116, 320, 118, 14, '#020a14b8');
-        cv.strokeRoundRect(p[0], 116, 320, 118, 14, 5, alpha(p[1], 0.14));
-        cv.strokeRoundRect(p[0], 116, 320, 118, 14, 1.5, alpha(p[1], 0.45));
-    });
-    coolantIcon(cv, 492, 140, C.cyan);
-    label(cv, 'נוזל קירור', 624, 150, 28, C.text, 'center');
-    bigValue(cv, fmt(g.coolant, 0), '°C', 612, 222, 92, colOf(lv.coolant), C.cyan);
-    oilIcon(cv, 878, 142, C.amber);
-    label(cv, 'שמן מנוע', 1000, 150, 28, C.text, 'center');
-    bigValue(cv, fmt(g.oil, 0), '°C', 992, 222, 92, colOf(lv.oil), C.amber);
-    cv.line(800, 132, 800, 218, 2, alpha(C.cyanSoft, 0.30));
-    // sub-page buttons under the car (reference)
-    const mb = gaugesRects().misfires, lb = gaugesRects().live;
+    ellipseArc(cv, 1369, 280, 160, 118, g.gearboxFrac, C.cyan);
+    // live values exactly where the demo numbers were in the render
+    bigValue(cv, fmt(g.boostBar, 2), 'bar', 264, 284, 80, colOf(lv.boostBar), C.cyan);
+    bigValue(cv, fmt(g.oilPressureBar, 1), 'bar', 234, 414, 76, colOf(lv.oilPressureBar), C.cyan);
+    bigValue(cv, fmt(g.coolant, 0), '°C', 692, 213, 92, colOf(lv.coolant), C.cyan);
+    bigValue(cv, fmt(g.oil, 0), '°C', 1019, 213, 92, colOf(lv.oil), C.amber);
+    bigValue(cv, fmt(g.gearboxTemp, 0), '°C', 1432, 284, 80, colOf(lv.gearboxTemp), C.cyan);
+    bigValue(cv, fmt(g.chargeAir, 0), '°C', 1399, 414, 76, colOf(lv.chargeAir), C.cyan);
+    // misfire alert dot on the image button (button itself is in the bg)
     const mLevel = s.misfires && s.misfires.level;
-    const mCol = mLevel === 'hot' ? C.red : mLevel === 'warn' ? C.gold : C.cyan;
-    [[lb, 'לייב דאטה', C.cyan], [mb, 'מיספיירים V8', mCol]].forEach((b) => {
-        const r = b[0];
-        cv.roundRect(r.x, r.y, r.w, r.h, 10, '#04101fd9');
-        cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, 6, alpha(b[2], 0.20));
-        cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, 2.5, b[2]);
-        neonText(cv, b[1], r.x + r.w / 2 + 16, r.y + 32, 30, '#ffffff', b[2],
-            { align: 'center', font: 'bold' });
-        label(cv, 'לחץ לפתיחה', r.x + r.w / 2 + 16, r.y + 55, 18, C.dim, 'center');
-        cv.text('<', r.x + 26, r.y + 42, 40, b[2], { align: 'center', font: 'bold' });
-    });
-
+    if (mLevel === 'hot' || mLevel === 'warn') {
+        const mb = gaugesRects().misfires;
+        cv.circle(mb.x + 18, mb.y + 14, 8, mLevel === 'hot' ? C.red : C.gold);
+    }
 }
 
 /* Live Data (0.11.0, sub-page inside Gauges since 0.11.1): full live table of every readable signal, grouped
@@ -1522,7 +1552,9 @@ function drawFaults(cv, s) {
 const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
-    header(cv, state);
+    const gaugesMain = state.mode === 2 && !state.gaugesSub &&
+        !state.misfirePage && !state.livePage;
+    if (!gaugesMain) header(cv, state);
     DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);
 }
 
