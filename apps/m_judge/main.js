@@ -35,7 +35,7 @@ const path = require('path');
 const mgu = require('./kit/mgu');
 const Car = require('./kit/car');
 const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
-    TRACK_PIDS, pidBoostBar, MISFIRE_MIDS, misfireCountFromRecords,
+    TRACK_PIDS, pidBoostBar, MISFIRE_MIDS, MISFIRE_DIDS, misfireCountFromRecords,
     DISCOVERY_CAP, DISCOVERY_PIDS, DISCOVERY_BITMAPS, decodeSupportedPids,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
@@ -178,7 +178,7 @@ mgu.run({
         const misfireVals = [null, null, null, null, null, null, null, null]; // cyl -> { v, t }
         let diagLink = null, diagReader = null, diagTimer = null, diagDelay = null, diagIdx = 0, diagGen = 0, diagBusy = false;
         let diagInit = null;   // init() promise, awaited before a scan (0.27.0)
-        const DIAG_KEYS = ['chargeAir', 'mapKpa', 'baroKpa', 'fuelRailBar', 'lambda', 'voltage'];
+        const DIAG_KEYS = ['chargeAir', 'mapKpa', 'baroKpa', 'fuelRailBar', 'lambda', 'voltage', 'gearboxTemp', 'oilPressureBar'];
         const freshDiag = () => {
             const now = Date.now(), out = {};
             Object.keys(diagVals).forEach((k) => {
@@ -233,11 +233,19 @@ mgu.run({
                 }
             } else if (mode === 2 && gaugesSub === 'misfires') {
                 const cyl = diagIdx % MISFIRE_MIDS.length; diagIdx++;
-                let records = null;
-                try { records = await diagReader.monitor(0x12, MISFIRE_MIDS[cyl]); }
-                catch (e) { records = null; }
+                let count = null;
+                try { count = await diagReader.value('misfire' + cyl, MISFIRE_DIDS[cyl]); } catch (e) { count = null; }
+                if (count === null) {
+                    let records = null;
+                    try { records = await diagReader.monitor(0x12, MISFIRE_MIDS[cyl]); } catch (e) { records = null; }
+                    count = misfireCountFromRecords(records);
+                }
+                if (count === null && cyl >= 4) {
+                    let records = null;
+                    try { records = await diagReader.monitor(0x13, MISFIRE_MIDS[cyl]); } catch (e) { records = null; }
+                    count = misfireCountFromRecords(records);
+                }
                 if (gen !== diagGen) return;               // screen left meanwhile
-                const count = misfireCountFromRecords(records);
                 if (count !== null) misfireVals[cyl] = { v: count, t: Date.now() };
                 judge.misfires = freshMisfires();
                 const known = judge.misfires.filter((x) => x !== null);
@@ -393,27 +401,45 @@ mgu.run({
                 discovery.progress = Math.min(1, requests / total);
                 return requests <= DISCOVERY_CAP && scanAlive(gen, discovery);
             };
-            const report = { when: new Date().toISOString(), units: [], supported: {}, pids: {}, misfires: {} };
+            const report = { when: new Date().toISOString(), units: [], supported: {}, pids: {}, misfires: {}, dids: {} };
+            const safePhys = async (ecu, sid, data, accept) => {
+                try { return await link.physical(ecu, sid, data, 1500, accept); }
+                catch (e) { log.error('discovery request ' + hex2(ecu) + ' ' + e); return null; }
+            };
             try {
                 if (!tick('מחפש יחידות…')) return;
-                const found = await link.discover();
+                let found = null;
+                try { found = await link.discover({ idleMs: 1500, maxMs: 6000 }); }
+                catch (e) { log.error('discovery discover: ' + e); found = new Map([[0x12,''],[0x13,''],[0x18,'']]); }
                 const addrs = found ? Array.from(found.keys()) : [];
                 report.units = addrs.map((a) => ({ ecu: hex2(a), name: ECU[a] || '', sgbd: found.get(a) || '' }));
                 setRow('units', addrs.length ? 'found' : 'missing', addrs.length + ' units');
                 const engineUnits = [0x12].concat(addrs.indexOf(0x13) >= 0 ? [0x13] : []);
                 setRow('dme2', engineUnits.length > 1 ? 'found' : 'missing',
                     engineUnits.length > 1 ? 'ECU 13' : 'ECU 13 not found');
-                setRow('gearboxTemp', addrs.indexOf(0x18) >= 0 ? 'partial' : 'missing',
-                    addrs.indexOf(0x18) >= 0 ? 'EGS 18 found, no DID' : 'EGS 18 not found');
-                setRow('oilPressure', 'missing', 'no candidate');
                 setRow('knock', 'missing', 'no candidate');
+                // candidate DIDs (read-only): EGS DA12 / DME 4650 gearbox,
+                // DME 4436 / 42B9 oil pressure. Each failure just moves on.
+                for (const [key, rowKey, fmt] of [
+                    ['gearboxTemp', 'gearboxTemp', (v) => Math.round(v) + 'C'],
+                    ['oilPressureBar', 'oilPressure', (v) => v.toFixed(1) + 'bar'],
+                ]) {
+                    if (!tick('בודק DID ' + key + '…')) return;
+                    let v = null;
+                    try { v = await diagReader.value(key, TRACK_PIDS[key]); } catch (e) { v = null; }
+                    report.dids[key] = v;
+                    const pick = diagReader.pick[key];
+                    const cand = TRACK_PIDS[key][pick || 0];
+                    setRow(rowKey, v === null ? 'missing' : 'found',
+                        v === null ? 'DID no answer' : hex2(cand.ecu) + ' DID ' + cand.did + ' = ' + fmt(v));
+                }
                 const supported = {};
                 for (const ecu of engineUnits) {
                     supported[ecu] = new Set();
                     for (const base of DISCOVERY_BITMAPS) {
                         if (base > 0 && !supported[ecu].has(base)) break; // chain bit clear
                         if (!tick('אותות נתמכים ECU ' + hex2(ecu) + '…')) return;
-                        const reply = await link.physical(ecu, 0x01, [base], 2500,
+                        const reply = await safePhys(ecu, 0x01, [base],
                             (u) => (u[0] === 0x41 && u[1] === base) || (u[0] === 0x7F && u[1] === 0x01));
                         if (reply && reply[0] === 0x41) {
                             decodeSupportedPids(base, reply.slice(2, 6)).forEach((p) => supported[ecu].add(p));
@@ -431,7 +457,7 @@ mgu.run({
                     for (const pid of DISCOVERY_PIDS) {
                         if (supported[ecu].size && !supported[ecu].has(pid)) continue;
                         if (!tick('בודק PID ' + hex2(pid) + ' ECU ' + hex2(ecu) + '…')) return;
-                        const reply = await link.physical(ecu, 0x01, [pid], 2500,
+                        const reply = await safePhys(ecu, 0x01, [pid],
                             (u) => (u[0] === 0x41 && u[1] === pid) || (u[0] === 0x7F && u[1] === 0x01));
                         const ok = reply && reply[0] === 0x41;
                         const value = ok ? decodeDiscoveryPid(pid, reply.slice(2)) : null;
@@ -459,20 +485,26 @@ mgu.run({
                     let sup = null;
                     try { sup = await diagReader.supported(ecu, 0xA0); } catch (e) { sup = null; }
                     let answered = 0; const counts = [];
-                    for (const mid of MISFIRE_MIDS) {
-                        if (!tick('מיספיירים ECU ' + hex2(ecu) + ' ' + hex2(mid) + '…')) return;
-                        let records = null;
-                        try { records = await diagReader.monitor(ecu, mid); } catch (e) { records = null; }
-                        const count = misfireCountFromRecords(records);
+                    const cyls = u === 0 ? [0,1,2,3] : [4,5,6,7];
+                    for (const cyl of cyls) {
+                        if (!tick('מיספיירים צילינדר ' + (cyl + 1) + '…')) return;
+                        let count = null;
+                        try { count = await diagReader.value('misfire' + cyl, MISFIRE_DIDS[cyl]); } catch (e) { count = null; }
+                        if (count === null) {
+                            let records = null;
+                            try { records = await diagReader.monitor(ecu, MISFIRE_MIDS[cyl]); } catch (e) { records = null; }
+                            count = misfireCountFromRecords(records);
+                        }
                         counts.push(count);
                         if (count !== null) answered++;
                     }
                     report.misfires[hex2(ecu)] = { supported: sup, counts };
                     setRow(u === 0 ? 'misfire1' : 'misfire2',
-                        answered === 8 ? 'found' : answered > 0 ? 'partial' : 'missing',
-                        hex2(ecu) + ' ' + answered + '/8 answered');
+                        answered === 4 ? 'found' : answered > 0 ? 'partial' : 'missing',
+                        hex2(ecu) + ' DID ' + answered + '/4 answered');
                 }
                 if (engineUnits.length < 2) setRow('misfire2', 'missing', 'no ECU 13');
+                discovery.rows.forEach((r) => { if (r.status === 'pending') { r.status = 'missing'; r.detail = r.detail || 'no answer'; } });
                 discovery.progress = 1;
                 discovery.code = discoverySummaryCode(discovery.rows);
                 discovery.phase = 'done'; discovery.step = '';
@@ -480,11 +512,14 @@ mgu.run({
                 saveJson('m_judge_discovery.json', report);
                 log.info('discovery done ' + discovery.code + ' requests ' + requests);
             } catch (e) {
-                if (gen === scanGen) {
-                    discovery.phase = 'stopped';
-                    discovery.step = 'שגיאה בסריקה · בדוק סוויץ׳ דלוק ונסה שוב';
-                }
                 log.error('discovery: ' + (e && e.stack || e));
+                if (gen === scanGen && !scanStop) {
+                    discovery.rows.forEach((r) => { if (r.status === 'pending') { r.status = 'missing'; r.detail = r.detail || 'no answer'; } });
+                    discovery.progress = 1;
+                    discovery.code = discoverySummaryCode(discovery.rows);
+                    discovery.phase = 'done';
+                    discovery.step = 'הסריקה הסתיימה חלקית · מה שנמצא מסומן';
+                }
             }
         });
 

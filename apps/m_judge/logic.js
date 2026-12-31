@@ -524,6 +524,14 @@ class LaunchJudge {
  * verified.
  */
 const MISFIRE_MIDS = [0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9]; // cyl 1..8
+/* S63 enhanced-DID misfire counters (public S63 PID table, unverified on
+ * this car): cyl 1..8 = 4B23 4B40 4B34 4B25 4B31 4B33 4B35 4B32,
+ * unsigned 16-bit count. Primary DME first; bank 2 also tries DME 0x13. */
+const MISFIRE_DIDS = ['4B23','4B40','4B34','4B25','4B31','4B33','4B35','4B32'].map((did,i)=>{
+  const c=[{ecu:0x12,did,bytes:2,factor:1,offset:0,min:0,max:10000,timeoutMs:1200}];
+  if(i>=4)c.push({ecu:0x13,did,bytes:2,factor:1,offset:0,min:0,max:10000,timeoutMs:1200});
+  return c;
+});
 const MISFIRE_TID = 0x0B;      // preferred record: misfire count (unverified)
 const MISFIRE_MAX = 10000;     // plausibility cap for one cycle's count
 
@@ -603,8 +611,19 @@ const TRACK_PIDS = {
         { ecu: 0x12, obd: '44', bytes: 2, factor: 2 / 65536, offset: 0, min: 0.5, max: 1.6 },
     ],
     voltage: [{ ecu: 0x12, obd: '42', bytes: 2, factor: 0.001, offset: 0, min: 6, max: 18 }],
-    gearboxTemp: [],   // EGS 0x18: no justified DID candidate yet
-    oilPressureBar: [], // no standard PID, no justified DID candidate yet
+    gearboxTemp: [
+        // EGS ZF 8HP: DA12 bits 0-15, raw-48 C (OBDb/dbforge, unverified here)
+        { ecu: 0x18, did: 'DA12', bytes: 2, factor: 1, offset: -48, min: -20, max: 160, timeoutMs: 1200 },
+        // S63 DME transmission temperature: unsigned char, 0.75*raw-48 C
+        { ecu: 0x12, did: '4650', bytes: 1, factor: 0.75, offset: -48, min: -20, max: 160, timeoutMs: 1200 },
+    ],
+    oilPressureBar: [
+        // S63 DME 4436: actual oil pressure, absolute hPa, u16 -> gauge bar
+        { ecu: 0x12, did: '4436', bytes: 2, factor: 0.001, offset: -1, min: -0.2, max: 10, timeoutMs: 1200 },
+        { ecu: 0x13, did: '4436', bytes: 2, factor: 0.001, offset: -1, min: -0.2, max: 10, timeoutMs: 1200 },
+        // other BMW engines: 42B9 raw mbar gauge pressure
+        { ecu: 0x12, did: '42B9', bytes: 2, factor: 0.001, offset: 0, min: 0, max: 10, timeoutMs: 1200 },
+    ],
     knockDeg: [],       // knock correction: no standard PID / known DID yet
 };
 
@@ -779,7 +798,7 @@ class Diary {
  * nothing into the gauges - that is a later version after the user sends
  * the results back.
  */
-const DISCOVERY_CAP = 60;
+const DISCOVERY_CAP = 80;
 const DISCOVERY_PIDS = [0x0F, 0x0B, 0x33, 0x23, 0x24, 0x34, 0x44, 0x0E];
 const DISCOVERY_BITMAPS = [0x00, 0x20, 0x40, 0x60, 0x80];
 const hex2 = (n) => ('0' + (n & 0xFF).toString(16).toUpperCase()).slice(-2);
@@ -1067,7 +1086,7 @@ const LIVE_SIGNALS = [
     ['runtime', 'זמן מנוע', 'שנ׳', 0, 'engine', 'pid', '1F'],
     ['milDistance', 'מרחק עם נורה', 'ק״מ', 0, 'engine', 'pid', '21'],
     ['misfireTotal', 'מיספיירים סה״כ', '', 0, 'engine', 'misfire', null],
-    ['oilPressureBar', 'לחץ שמן', 'bar', 1, 'engine', 'missing', null],
+    ['oilPressureBar', 'לחץ שמן', 'bar', 1, 'engine', 'did', null],
     ['knockDeg', 'נוק', '°', 1, 'engine', 'missing', null],
     // נהיגה
     ['speed', 'מהירות', 'קמ״ש', 0, 'drive', 'vehicle', null],
@@ -1083,7 +1102,7 @@ const LIVE_SIGNALS = [
     ['oilPid', 'שמן OBD', '°C', 0, 'temps', 'pid', '5C'],
     ['chargeAir', 'טמפרטורת קולר', '°C', 0, 'temps', 'pid', '0F'],
     ['ambient', 'טמפרטורת סביבה', '°C', 0, 'temps', 'pid', '46'],
-    ['gearboxTemp', 'שמן גיר', '°C', 0, 'temps', 'missing', null],
+    ['gearboxTemp', 'שמן גיר', '°C', 0, 'temps', 'did', null],
     // דלק ואוויר
     ['mapKpa', 'לחץ סעפת', 'kPa', 0, 'fuel', 'pid', '0B'],
     ['baroKpa', 'לחץ ברומטרי', 'kPa', 0, 'fuel', 'pid', '33'],
@@ -1150,13 +1169,15 @@ const LIVE_PIDS = {
     pedalE: livePid('4A', 1, 100 / 255, 0, 0, 100),
     pedalF: livePid('4B', 1, 100 / 255, 0, 0, 100),
     oilPid: livePid('5C', 1, 1, -40, -40, 180),
+    gearboxTemp: TRACK_PIDS.gearboxTemp,
+    oilPressureBar: TRACK_PIDS.oilPressureBar,
 };
 
 /* Poll order: every PID once per cycle, fast values repeated so boost /
  * lambda / load / throttle / timing / rail / MAF refresh ~3x as often. */
 const LIVE_FAST = ['mapKpa', 'lambda', 'load', 'throttle', 'timing', 'fuelRailBar', 'maf'];
 const LIVE_POLL_ORDER = (() => {
-    const keys = LIVE_SIGNALS.filter((s) => s.source === 'pid').map((s) => s.key);
+    const keys = LIVE_SIGNALS.filter((s) => s.source === 'pid' || s.source === 'did').map((s) => s.key);
     const order = [];
     keys.forEach((k, i) => {
         order.push(k);
@@ -1198,7 +1219,7 @@ function livePage(rows, page) {
 
 const LIVE_SOURCE_NOTE = {
     vehicle: 'אות רכב', derived: 'מחושב', missing: 'עד גילוי',
-    misfire: 'בדף מיספיירים',
+    misfire: 'בדף מיספיירים', did: 'DID',
 };
 
 /**
@@ -1372,7 +1393,7 @@ module.exports = {
     GAUGE_SIGNALS, DEFAULT_GAUGE_SLOTS, gaugeSignal, normalizeGaugeSlots, cycleGaugeSlot, toggleGaugeSignal,
     STAR_AT, starsFor, DriftJudge, LaunchJudge,
     DRIFT_BONUSES, estimateDriftAngle, estimateYawRate,
-    MISFIRE_MIDS, MISFIRE_TID, misfireCountFromRecords, misfireLevel,
+    MISFIRE_MIDS, MISFIRE_DIDS, MISFIRE_TID, misfireCountFromRecords, misfireLevel,
     misfireState, demoMisfires,
     gaugeState, TRACK_PIDS, trackLevel,
     pidIat, pidBoostBar, pidRailBar, pidLambda, demoTrackData,
