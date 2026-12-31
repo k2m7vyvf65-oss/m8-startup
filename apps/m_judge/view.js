@@ -812,143 +812,193 @@ function drawDriftCar3D(cv, cx, cy, angleSigned, speed, phase, scale) {
 }
 
 function drawDrift(cv, s) {
+    // 0.21.0: owner M-Judge-Drift.zip spec drawn vector-clean on 1600x520,
+    // same chrome as gauges (0.20.0): bg #02060B, turquoise #09DEFF, gold
+    // #FFC12C, Barlow numbers, Hebrew labels, transparent M8 ring image
+    // 760x253 at x=420 y=215. Live estimates only (logic.js): angle signed
+    // positive = nose left there, ZIP convention negative = left, so the
+    // sign flips here. Missing values show a dash, never invented.
     const dr = s.drift || {};
-    const angle = dr.angleDeg || 0, signed = dr.angleSigned || 0;
-    const speed = dr.speed !== undefined && dr.speed !== null ? dr.speed
-        : (s.data && s.data.speed) || 0;
-    const total = dr.sessionTotal !== undefined ? dr.sessionTotal : (dr.score || 0);
-    // full-bleed scene wash over the backdrop: deep blue-purple at the top
-    // to a pink/orange horizon glow, like the reference (no boxed panels)
-    // thin column dividers, as in the reference
-    [404, 1196].forEach((x) => {
-        cv.line(x, 140, x, 464, 2, alpha(C.cyanSoft, 0.35));
-    });
+    const F = (v) => v !== null && v !== undefined && isFinite(v);
+    const clampN = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+    const pink = '#FF40C4', dim2 = '#A7C1D7';
+    const line = (x, y, x2, y2, c, w, a) =>
+        cv.line(x, y, x2, y2, w || 1, a === undefined ? c : alpha(c, a));
+    const poly = (pts, c, a) => cv.fill(pts, a === undefined ? c : alpha(c, a));
+    const he = (x, y, t, z, c) => uiHe(cv, x, y, t, z, c);
+    const num = (x, y, t, z, c, align) => uiNum(cv, x, y, t, z, c, align);
+    const fmtN = (n, dp, suffix) => F(n) ? Number(n).toFixed(dp) + suffix : '–';
+    const point = (x, y, r, t) => [x + r * Math.sin(t), y - r * Math.cos(t)];
+    const join = (u, v, c, w, a) => line(u[0], u[1], v[0], v[1], c, w, a);
+    const arc = (x, y, r, start, end, color, w, a) => {
+        const count = Math.max(2, Math.ceil(Math.abs(end - start) * r / 5));
+        const pts = [];
+        for (let k = 0; k <= count; k++)
+            pts.push(point(x, y, r, start + (end - start) * k / count));
+        cv.polyline(pts, w, a === undefined ? color : alpha(color, a));
+    };
 
-    /* ---- LEFT column: angle gauge, rows, history graph ---- */
-    label(cv, 'זווית דריפט', 388, 152, 26, C.text, 'right');
-    label(cv, 'אומדן', 388, 178, 19, C.cyanSoft, 'right');
-    const gx = 218, gy = 264, gr = 86;
-    cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.08, Math.PI * 1.92, 44), 12, '#12233dcc');
-    cv.polyline(arcPts(gx, gy, gr - 13, Math.PI * 1.08, Math.PI * 1.92, 44), 2,
-        alpha(C.dim, 0.5));
-    const frac = Math.max(-1, Math.min(1, signed / 60));
-    const aNeedle = Math.PI * 1.5 - frac * Math.PI * 0.42;
-    if (Math.abs(frac) > 0.01) {
-        cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.5, aNeedle, 26), 12,
-            C.cyan);
-        cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.5, aNeedle, 26), 5, C.cyanSoft);
+    // header + tabs (drift active, rightmost)
+    cv.fillRect(0, 0, W, H, UI.bg);
+    cv.fillRect(0, 0, W, 54, UI.head);
+    ['#0562c2', '#1b3caa', '#b31b53'].forEach((c, i) => {
+        const x = 715 + i * 75;
+        poly([[x, 0], [x + 63, 0], [x + 16, 54], [x - 47, 54]], c, 0.27);
+    });
+    uiStripes(cv, 40, 15);
+    num(158, 39, 'M8 / F93', 25, UI.white);
+    line(238, 13, 238, 41, UI.blue, 1, 0.55);
+    if (s.data && s.data.demo) num(305, 37, 'DEMO', 19, UI.cyan);
+    num(1408, 40, 'M JUDGE', 35, UI.white);
+    uiStripes(cv, 1526, 15);
+    line(0, 54, W, 54, UI.cyan, 1, 0.42);
+    const tab = W / 6;
+    ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+        if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
+        he((i + 0.5) * tab, 85, t, 24, i === 5 ? UI.white : UI.dim);
+    });
+    line(0, 98, W, 98, UI.cyan, 1, 0.45);
+    line(1357, 97, 1576, 97, UI.cyan, 4);
+    [392, 1208].forEach((x) => line(x, 111, x, 507, UI.cyan, 1, 0.47));
+
+    // centre floor grid + score / multiplier
+    let i;
+    for (i = -12; i <= 12; i++) line(800 + i * 13, 230, 800 + i * 33, 501, '#0877CB', 1, 0.2);
+    for (i = 0; i < 13; i++) line(407, 230 + i * i * 1.88, 1193, 230 + i * i * 1.88, '#147ACA', 1, 0.19);
+    for (i = 0; i < 24; i++) {
+        line(449 + i * 7, 155, 455 + i * 7, 155, i < 16 ? UI.cyan : pink, 2, (i + 1) / 24);
+        line(1151 - i * 7, 155, 1145 - i * 7, 155, i < 16 ? UI.cyan : pink, 2, (i + 1) / 24);
     }
-    [-60, -30, 0, 30, 60].forEach((deg) => {
-        const a = Math.PI * 1.5 - (deg / 60) * Math.PI * 0.42;
-        cv.line(gx + (gr - 12) * Math.cos(a), gy + (gr - 12) * Math.sin(a),
-            gx + (gr + 7) * Math.cos(a), gy + (gr + 7) * Math.sin(a), 3,
-            Math.abs(deg) === 60 ? C.red : C.dim);
-        cv.text(String(Math.abs(deg)), gx + (gr + 24) * Math.cos(a),
-            gy + (gr + 24) * Math.sin(a) + 7, 19,
-            C.faint, { align: 'center', font: 'num' });
-    });
-    neonText(cv, fmt(angle, 0) + '°', gx, gy + 26, 76,
-        '#ffffff', C.cyan, { align: 'center', font: 'num' });
-    cv.line(52, 348, 388, 348, 2, alpha(C.cyanSoft, 0.30));
-    neonText(cv, fmt(Math.abs(dr.sideG !== undefined ? dr.sideG : dr.smoothG || 0), 2) + ' g',
-        56, 396, 40, '#ffffff', C.cyan, { align: 'left', font: 'num' });
-    // angle-history bar graph (orange/red bars, reference bottom-left)
-    const hist = dr.angleHistory || [];
-    cv.line(52, 452, 388, 452, 2, alpha(C.dim, 0.4));
-    hist.slice(-42).forEach((h, i) => {
-        const bh = Math.min(34, Math.abs(h) / 60 * 34);
-        if (bh < 2) return;
-        const x = 56 + i * 7.9;
-        cv.fillRect(x, 452 - bh, 6, bh, alpha(C.cyan, 0.85));
-    });
-
-    /* ---- CENTRE: points / summary card, ellipse dial, 3D car ---- */
     const summary = dr.summary && !dr.active ? dr.summary : null;
-    const drawSummaryCard = () => { if (!summary) return;
-        // summary card like reference photo 2
+    const total = dr.sessionTotal !== undefined ? dr.sessionTotal : dr.score;
+    const score = F(total) && total >= 0
+        ? String(Math.floor(total)).replace(/\B(?=(?:\d{3})+(?!\d))/g, ',') : '–';
+    const multV = dr.multiplier;
+    const mult = F(multV) && multV > 0 ? '×' + String(+Number(multV).toFixed(1)) : '–';
+    num(756, 176, score, Math.min(80, 418 / score.length), UI.white);
+    arc(930, 155, 32, 0, Math.PI * 2, UI.gold, 3);
+    num(928, 166, mult, Math.min(35, 106 / mult.length), UI.gold);
+    for (i = 0; i < 2; i++) {
+        join([782, 207 + 12 * i], [800, 195 + 12 * i], i ? UI.blue : UI.white, 4, i ? 0.6 : 1);
+        join([800, 195 + 12 * i], [818, 207 + 12 * i], i ? UI.blue : UI.white, 4, i ? 0.6 : 1);
+    }
+    // recent bonuses (kept from earlier versions, small under the chevrons)
+    (dr.bonuses || []).filter((b) => b.age === undefined || b.age < 3)
+        .slice(-2).forEach((b, j) => {
+            he(j ? 1010 : 590, 132, b.label + ' +' + b.points, 19, UI.gold);
+        });
+
+    // degree marks on the perspective ellipse, -90 left .. +90 right
+    const mark = (deg, pad) => {
+        const t = deg * Math.PI / 180;
+        return [800 + (338 + pad) * Math.sin(t), 360 - (79 + pad) * Math.cos(t)];
+    };
+    for (i = -90; i <= 90; i += 5) {
+        if (Math.abs(i) < 25) continue;
+        const col = i < 0 ? UI.cyan : pink;
+        join(mark(i, 0), mark(i, i % 30 === 0 ? 14 : 6), col, i % 30 === 0 ? 2.6 : 1.2, 0.9);
+        if (i % 30 === 0) {
+            const xy = mark(i, 33);
+            num(xy[0], xy[1] + 6, Math.abs(i) + '°', 19, i < 0 ? UI.blue : '#FFADE4');
+        }
+    }
+    if (!drawRingImage(cv, 420, 215, 760, 253)) drawCarImage(cv, 420, 215, 760, 253);
+
+    // left: signed angle gauge (negative = left), lateral G + history
+    const angle = F(dr.angleSigned) ? -dr.angleSigned : null;
+    const valid = F(angle);
+    he(196, 138, 'זווית דריפט', 27);
+    he(196, 167, 'אומדן', 19, dim2);
+    line(108, 160, 150, 160, UI.cyan, 1.5);
+    line(242, 160, 284, 160, UI.cyan, 1.5);
+    const step = Math.PI / 150;
+    arc(196, 346, 131, -60 * step, 60 * step, '#18364E', 9);
+    for (i = -60; i <= 60; i += 2) {
+        const major = i % 30 === 0;
+        join(point(196, 346, major ? 115 : 121, i * step),
+            point(196, 346, major ? 142 : 125, i * step),
+            major ? UI.white : '#4786AE', major ? 2.3 : 1);
+        if (major) {
+            const labelPt = point(196, 346, 164, i * step);
+            num(labelPt[0], labelPt[1] + 9, String(Math.abs(i)), 22, UI.white);
+        }
+    }
+    let hue = UI.cyan;
+    if (valid) {
+        const theta = clampN(angle, -60, 60) * step;
+        hue = angle > 0 ? pink : UI.cyan;
+        arc(196, 346, 131, 0, theta, hue, 14, 0.24);
+        arc(196, 346, 131, 0, theta, hue, 8);
+        const tip = point(196, 346, 131, theta);
+        line(tip[0], tip[1], tip[0] + 0.1, tip[1], hue, 19, 0.45);
+        line(tip[0], tip[1], tip[0] + 0.1, tip[1], UI.white, 9);
+    }
+    num(195, 344, valid ? fmtN(Math.abs(angle), 0, '°') : '–', 94, UI.white);
+    he(196, 377, valid ? (Math.abs(angle) < 0.5 ? 'ישר' : angle < 0 ? 'שמאלה' : 'ימינה')
+        : 'אין נתון', 21, valid ? hue : dim2);
+    line(30, 398, 362, 398, UI.blue, 1, 0.66);
+    he(196, 429, 'תאוצה צידית', 20, dim2);
+    const sideG = F(dr.sideG) ? Math.abs(dr.sideG) : (F(dr.smoothG) ? dr.smoothG : null);
+    num(94, 484, fmtN(sideG, 2, ' g'), 45, UI.white);
+    line(168, 484, 358, 484, UI.cyan, 1, 0.44);
+    const hist = dr.gHistory || [];
+    for (i = 0; i < Math.min(hist.length, 38); i++) {
+        const h = hist[hist.length - i - 1];
+        if (F(h)) {
+            const height = clampN(Math.abs(h) * 38, 1, 42);
+            cv.fillRect(353 - i * 5, 484 - height, 3.5, height, UI.cyan);
+        }
+    }
+
+    // right: speed, estimated tyre slip, stability
+    const speed = F(dr.speed) ? dr.speed : (s.data && F(s.data.speed) ? s.data.speed : null);
+    num(1394, 205, fmtN(speed, 0, ''), 105, UI.white, 'right');
+    he(1473, 192, 'קמ״ש', 25);
+    line(1236, 226, 1570, 226, UI.blue, 1, 0.66);
+    he(1404, 257, 'החלקת צמיגים משוערת', 21, dim2);
+    const meter = (y, t, v, c) => {
+        he(1519, y, t, 23);
+        num(1268, y, fmtN(F(v) ? Math.abs(v) : null, 0, '°'), 39, UI.white);
+        line(1247, y + 15, 1557, y + 15, '#294156', 6);
+        if (F(v) && Math.abs(v) > 0)
+            line(1247, y + 15, 1247 + 310 * clampN(Math.abs(v) / 60, 0, 1), y + 15, c, 6);
+    };
+    meter(300, 'קדמי', dr.frontSlip, UI.cyan);
+    meter(369, 'אחורי', dr.rearSlip, pink);
+    line(1236, 398, 1570, 398, UI.blue, 1, 0.66);
+    he(1510, 435, 'יציבות', 23);
+    const steady = dr.active ? dr.heldSteady : (F(dr.heldBest) && dr.heldBest > 0 ? dr.heldBest : dr.heldSteady);
+    const stable = F(steady) ? clampN(steady * 100, 0, 100) : null;
+    num(1282, 484, fmtN(stable, 0, '%'), 49, UI.white);
+    for (i = 0; i < 10; i++) {
+        const x = 1352 + 21 * i;
+        const seg = (w, c) => poly([[x, 478], [x + 5, 463], [x + 5 + w, 463], [x + w, 478]], c);
+        seg(17, '#23384B');
+        if (stable !== null && stable > i * 10) seg(17 * clampN(stable / 10 - i, 0, 1), UI.cyan);
+    }
+
+    // summary card after a slide (kept), over the centre top
+    if (summary) {
         const cardX = 548, cardW = 504;
-        cv.roundRect(cardX, 128, cardW, 88, 14, '#050a14f5');
-        cv.strokeRoundRect(cardX, 128, cardW, 88, 14, 2.5, alpha(C.cyanSoft, 0.75));
+        cv.roundRect(cardX, 112, cardW, 88, 14, '#050a14f5');
+        cv.strokeRoundRect(cardX, 112, cardW, 88, 14, 2.5, alpha(UI.cyan, 0.75));
         const title = summary.stars >= 5 ? 'החלקה מטורפת'
             : summary.stars >= 3 ? 'החלקה חזקה'
             : summary.stars >= 1 ? 'החלקה טובה' : 'החלקה קצרה';
-        label(cv, title, cardX + cardW - 22, 160, 25, C.text, 'right');
-        neonText(cv, fmtThousands(summary.score), cardX + 150, 166, 44,
+        label(cv, title, cardX + cardW - 22, 144, 25, UI.white, 'right');
+        neonText(cv, fmtThousands(summary.score), cardX + 150, 150, 44,
             '#ffffff', C.pink, { align: 'center', font: 'num' });
-        stars(cv, cardX + cardW - 118, 180, 12, summary.stars || 0);
+        stars(cv, cardX + cardW - 118, 164, 12, summary.stars || 0);
         const dirTxt = summary.direction === 'left' ? 'שמאלה'
             : summary.direction === 'right' ? 'ימינה' : 'ישר';
         label(cv, fmt(summary.maxAngle !== undefined ? summary.maxAngle
                 : summary.peakAngle, 0) + '° ' + dirTxt + ' · ' +
             fmt(summary.duration, 1) + ' שנ׳ · ' + fmt(summary.distance, 0) + ' מ׳' +
             (summary.newRecord ? ' · שיא חדש!' : ''),
-            cardX + cardW - 22, 208, 22,
-            summary.newRecord ? C.gold : C.dim, 'right');
-    };
-    if (!summary) {
-        cv.line(470, 166, 620, 166, 2, alpha(C.pink, 0.55));
-        cv.line(980, 166, 1130, 166, 2, alpha(C.cyan, 0.55));
-        neonText(cv, fmtThousands(total), 740, 188, 64, '#ffffff', C.cyan,
-            { align: 'center', font: 'num' });
-        const mult = dr.multiplier || 1;
-        cv.circle(892, 166, 31, alpha(C.gold, 0.25));
-        cv.circle(892, 166, 26, '#050a14e6');
-        cv.strokeRoundRect(866, 140, 52, 52, 26, 3, C.gold);
-        neonText(cv, 'x' + mult, 892, 180, 32, C.gold, C.orange,
-            { align: 'center', font: 'num' });
-    }
-    // perspective ellipse dial with degree ticks
-    const ex = 800, ey = 366, erx = 352, ery = 94;
-    cv.polyline(ellipsePts(ex, ey, erx, ery, Math.PI * 0.5, Math.PI * 1.5, 40), 5, alpha(C.cyan, 0.30));
-    cv.polyline(ellipsePts(ex, ey, erx, ery, Math.PI * 0.5, Math.PI * 1.5, 40), 2.5, C.cyan);
-    cv.polyline(ellipsePts(ex, ey, erx, ery, -Math.PI * 0.5, Math.PI * 0.5, 40), 5, alpha(C.pink, 0.30));
-    cv.polyline(ellipsePts(ex, ey, erx, ery, -Math.PI * 0.5, Math.PI * 0.5, 40), 2.5, C.pink);
-    cv.polyline(ellipsePts(ex, ey, erx * 0.82, ery * 0.82, 0, Math.PI * 2, 64), 1.2, alpha(C.cyanSoft, 0.22));
-    for (let deg = -90; deg <= 90; deg += 15) {
-        const a = (deg - 90) * Math.PI / 180;
-        const x0 = ex + erx * Math.cos(a), y0 = ey + ery * Math.sin(a);
-        const x1 = ex + (erx + (deg % 30 === 0 ? 16 : 9)) * Math.cos(a);
-        const y1 = ey + (ery + (deg % 30 === 0 ? 10 : 6)) * Math.sin(a);
-        cv.line(x0, y0, x1, y1, deg % 30 === 0 ? 3 : 2, alpha(C.cyanSoft, 0.75));
-        if (deg % 30 === 0 && deg !== 0) {
-            cv.text(String(Math.abs(deg)),
-                ex + (erx + 34) * Math.cos(a), ey + (ery + 22) * Math.sin(a) + 6,
-                18, C.faint, { align: 'center', font: 'num' });
-        }
-    }
-    drawCarImage(cv, ex - 372 + signed * 1.6, 218, 744, 243); // photo car, slides with angle
-    drawSummaryCard();   // after the car: card text never clipped by the roof
-
-    /* ---- RIGHT column: speed, tyre slip, held steady ---- */
-    neonText(cv, fmt(speed, 0), 1462, 212, 84, '#ffffff', C.cyan,
-        { align: 'right', font: 'num' });
-    label(cv, 'קמ״ש', 1552, 212, 26, C.dim, 'right');
-    cv.line(1228, 232, 1552, 232, 2, alpha(C.dim, 0.4));
-    const slipRows = [
-        ['קדמי', dr.frontSlip || 0, C.cyan],
-        ['אחורי', dr.rearSlip || 0, C.pink],
-    ];
-    slipRows.forEach((r, i) => {
-        const y = 282 + i * 52;
-        label(cv, r[0], 1552, y, 22, C.dim, 'right');
-        cv.text(fmt(r[1], 0) + '°', 1228, y + 2, 26,
-            r[1] >= 35 ? C.gold : C.text, { align: 'left', font: 'bold' });
-        const bw = 324, f = Math.max(0, Math.min(1, r[1] / 60));
-        cv.roundRect(1228, y + 12, bw, 6, 3, '#12233dcc');
-        if (f > 0) cv.roundRect(1228 + bw - Math.max(6, bw * f), y + 12,
-            Math.max(6, bw * f), 6, 3, r[2]);
-    });
-    cv.line(1228, 392, 1552, 392, 2, alpha(C.dim, 0.4));
-    label(cv, 'יציבות', 1552, 424, 24, C.dim, 'right');
-    neonText(cv, fmt((dr.heldSteady || 0) * 100, 0) + '%', 1228, 428, 38, '#ffffff', C.cyan, { align: 'left', font: 'num' });
-    const segs = 12, filled = Math.round((dr.heldSteady || 0) * segs);
-    for (let i = 0; i < segs; i++) {
-        const x = 1552 - (i + 1) * 26 + 4;
-        cv.roundRect(x, 440, 20, 10, 3,
-            i < filled ? C.cyan : '#1c2c47');
+            cardX + cardW - 22, 192, 22,
+            summary.newRecord ? UI.gold : UI.dim, 'right');
     }
 }
-
 function launchPanel(cv, x, title, running, last, best, accent) {
     panel(cv, x, 142, 728, 318, accent);
     label(cv, title, x + 692, 200, 30, C.cyanSoft, 'right');
@@ -1682,9 +1732,9 @@ function drawFaults(cv, s) {
 const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
-    const gaugesMain = state.mode === 2 && !state.gaugesSub &&
-        !state.misfirePage && !state.livePage;
-    if (!gaugesMain) header(cv, state);
+    const ownChrome = state.mode === 0 || (state.mode === 2 && !state.gaugesSub &&
+        !state.misfirePage && !state.livePage);
+    if (!ownChrome) header(cv, state);
     DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);
 }
 

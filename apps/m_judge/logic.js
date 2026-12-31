@@ -201,7 +201,7 @@ class DriftJudge {
         // 0.10.0: slide distance, peak direction, angle history, summary card
         this.distance = 0; this.peakSigned = 0;
         this.summary = null; this.summaryT = null;
-        this.angleHistory = []; this.lastHistT = null;
+        this.angleHistory = []; this.gHistory = []; this.lastHistT = null;
     }
     _award(key, label, points, t) {
         this.score += points; this.sessionTotal += points;
@@ -252,6 +252,8 @@ class DriftJudge {
             this.lastHistT = t;
             this.angleHistory.push(this.angle);
             if (this.angleHistory.length > 42) this.angleHistory.shift();
+            this.gHistory.push(this.smoothGLat);
+            if (this.gHistory.length > 42) this.gHistory.shift();
         }
         const sliding = speed >= 25 && this.smoothG >= 0.35;
         let finished = null;
@@ -324,6 +326,7 @@ class DriftJudge {
             // or while a new slide is running)
             distance: this.distance,
             angleHistory: this.angleHistory.slice(),
+            gHistory: this.gHistory.slice(),
             summary: (!this.active && this.summary && this.summaryT !== null
                 && this.lastT !== null && this.lastT - this.summaryT < 6000)
                 ? Object.assign({}, this.summary,
