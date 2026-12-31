@@ -1038,7 +1038,7 @@ function drawDrift(cv, s) {
 function drawLaunch(cv, s) {
     // 0.22.0: owner M-Judge-Launch.zip spec on 1600x520, same chrome as
     // gauges/drift: bg #02060B, turquoise #09DEFF, gold #FFC12C, Barlow
-    // numbers, Hebrew labels, transparent M8 rear 336x224 at x=632 y=192.
+    // numbers, Hebrew labels, transparent black M4 rear 336x224 at x=632 y=192.
     // 0-100 pink right, 100-200 cyan left, current speed + status centre,
     // שיא קודם (best before the last run, logic prevBest) + הפרש below.
     // Live timing from logic.js; missing = dash, never invented.
@@ -2511,7 +2511,7 @@ function drawSplash(cv, t, opts) {
         uiNum(cv, 335 + (1 - titleK) * 50, 212, 'M POWER IL S58', 88,
             alpha(UI.white, titleK), 'left');
         cv.line(110, 242, 110 + 620 * titleK, 242, 2.5, alpha(UI.cyan, 0.8 * titleK));
-        const sub = modelLabel(o) + ' · S58';
+        const sub = 'M4/M3/M2 · S58';
         cv.text(sub, 420, 288, 30, alpha('#A7C1D7', titleK),
             { align: 'center', font: 'barlow', spacing: 3 });
     }
