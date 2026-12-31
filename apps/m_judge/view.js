@@ -874,12 +874,12 @@ function drawDrift(cv, s) {
     const fmtN = (n, dp, suffix) => F(n) ? Number(n).toFixed(dp) + suffix : '–';
     const point = (x, y, r, t) => [x + r * Math.sin(t), y - r * Math.cos(t)];
     const join = (u, v, c, w, a) => line(u[0], u[1], v[0], v[1], c, w, a);
+    // 0.29.0: native arc op (12 words) instead of a polyline of ~1 line
+    // per 5 px - the polyline arcs were most of the frame's command count
     const arc = (x, y, r, start, end, color, w, a) => {
-        const count = Math.max(2, Math.ceil(Math.abs(end - start) * r / 5));
-        const pts = [];
-        for (let k = 0; k <= count; k++)
-            pts.push(point(x, y, r, start + (end - start) * k / count));
-        cv.polyline(pts, w, a === undefined ? color : alpha(color, a));
+        cv.arc(x, y, Math.max(0, r - w / 2), r + w / 2,
+            start * 180 / Math.PI, end * 180 / Math.PI,
+            a === undefined ? color : alpha(color, a));
     };
 
     // header + tabs (drift active, rightmost)
@@ -962,7 +962,7 @@ function drawDrift(cv, s) {
     const drawSmoke = (front) => {
         if (smokeK <= 0.01) return;
         const phase = (Date.now() % 2400) / 2400;
-        const count = front ? 12 : Math.round(12 + smokeK * 22);
+        const count = front ? 6 : Math.round(8 + smokeK * 12); // 0.29.0 cap
         // rear contact patches on the ring image (760x253 at 420,215)
         [[700, 408], [905, 404]].forEach((origin, wi) => {
             for (let i = 0; i < count; i++) {
@@ -1368,34 +1368,35 @@ function arcGauge(cv, cx, cy, r, frac, accent) {
     // a glowing end cap. Same geometry/values as before.
     const A0 = Math.PI, A1 = Math.PI * 2;
     // soft halo behind the whole dial
-    [26, 18, 11].forEach((w, i) =>
-        cv.polyline(arcPts(cx, cy, r, A0, A1, 56), w, alpha(accent, 0.045 + i * 0.035)));
+    // 0.29.0: native arc ops (degrees clockwise from 12 o'clock: the
+    // top semicircle is -90..90) instead of 56-point polylines
+    const ring = (rr, w, c, cyOff) =>
+        cv.arc(cx, cy + (cyOff || 0), Math.max(0, rr - w / 2), rr + w / 2, -90, 90, c);
+    [26, 18, 11].forEach((w, i) => ring(r, w, alpha(accent, 0.045 + i * 0.035)));
     // groove: shadow below, dark channel, lit top edge
-    cv.polyline(arcPts(cx, cy + 4, r, A0, A1, 56), 15, alpha('#000000', 0.55));
-    cv.polyline(arcPts(cx, cy, r, A0, A1, 56), 14, '#0a1626');
-    cv.polyline(arcPts(cx, cy, r - 6, A0, A1, 56), 2, alpha(C.cyanSoft, 0.20));
-    cv.polyline(arcPts(cx, cy, r + 6, A0, A1, 56), 1.5, alpha(C.cyanSoft, 0.12));
+    ring(r, 15, alpha('#000000', 0.55), 4);
+    ring(r, 14, '#0a1626');
+    ring(r - 6, 2, alpha(C.cyanSoft, 0.20));
+    ring(r + 6, 1.5, alpha(C.cyanSoft, 0.12));
     // fine ticks outside the groove, majors longer/brighter
-    for (let i = 0; i <= 40; i++) {
-        const a = A0 + i / 40 * Math.PI, major = i % 5 === 0;
+    for (let i = 0; i <= 20; i++) {
+        const a = A0 + i / 20 * Math.PI, major = i % 5 === 0;
         const r0 = r + 11, r1 = r + (major ? 22 : 16);
         cv.line(cx + r0 * Math.cos(a), cy + r0 * Math.sin(a),
             cx + r1 * Math.cos(a), cy + r1 * Math.sin(a), major ? 2.5 : 1.5,
             alpha(C.cyanSoft, major ? 0.85 : 0.38));
     }
     if (frac !== null && frac !== undefined && frac > 0) {
-        const f = Math.min(1, frac), segs = 36;
-        const seg = (w, colFn, rr) => {
-            for (let i = 0; i < segs; i++) {
-                const t0 = i / segs * f, t1 = (i + 1) / segs * f;
-                cv.polyline(arcPts(cx, cy, rr || r, A0 + t0 * Math.PI, A0 + t1 * Math.PI, 3),
-                    w, colFn(i / segs));
-            }
+        const f = Math.min(1, frac);
+        const seg = (w, c0, c1, a, rr) => {
+            const rad = rr || r;
+            cv.arc(cx, cy, Math.max(0, rad - w / 2), rad + w / 2, -90, -90 + 180 * f,
+                alpha(c1, a), { ramp: [alpha(c0, a), alpha(c1, a)], rampFrom: -90, rampTo: 90 });
         };
-        seg(20, (t) => alpha(mixHex(C.mDark, accent, t), 0.16));          // outer glow
-        seg(12, (t) => alpha(mixHex(C.blue, accent, t), 0.38));           // mid glow
-        seg(7, (t) => mixHex(C.blue, mixHex(accent, '#ffffff', 0.55), t)); // gradient core
-        seg(2, () => alpha('#ffffff', 0.75), r - 2.5);                     // top highlight
+        seg(20, C.mDark, accent, 0.16);                                    // outer glow
+        seg(12, C.blue, accent, 0.38);                                     // mid glow
+        seg(7, C.blue, mixHex(accent, '#ffffff', 0.55), 1);                // gradient core
+        seg(2, '#ffffff', '#ffffff', 0.75, r - 2.5);                       // top highlight
         // glowing end cap at the value tip
         const ea = A0 + f * Math.PI, ex = cx + r * Math.cos(ea), ey = cy + r * Math.sin(ea);
         cv.circle(ex, ey, 13, alpha(accent, 0.18));
@@ -1427,7 +1428,7 @@ function oilIcon(cv, x, y, col) {
 }
 function waveform(cv, x, y, w, accent, seed) {
     // little cyan bar waveform under the side values (reference)
-    const n = 42;
+    const n = 21;
     for (let i = 0; i < n; i++) {
         const t = i / n;
         const h = 4 + 15 * Math.abs(Math.sin(t * 9 + seed) * Math.sin(t * 3.1 + seed * 2));
@@ -1454,17 +1455,17 @@ function ellipseArc(cv, cx, cy, rx, ry, frac, accent) {
     // track, small ticks outside, white end dot (static arc inpainted out)
     const A0 = Math.PI, A1 = Math.PI * 2;
     const pts = (a0, a1, n, sx, sy) => ellipsePts(cx, cy, rx * (sx || 1), ry * (sy || 1), a0, a1, n);
-    for (let i = 0; i <= 50; i++) {
-        const a = A0 + i / 50 * Math.PI, major = i % 5 === 0;
+    for (let i = 0; i <= 25; i++) {
+        const a = A0 + i / 25 * Math.PI, major = i % 5 === 0;
         cv.line(cx + (rx + 8) * Math.cos(a), cy + (ry + 6) * Math.sin(a),
             cx + (rx + (major ? 17 : 13)) * Math.cos(a),
             cy + (ry + (major ? 13 : 10)) * Math.sin(a), major ? 2 : 1.2,
             alpha(C.cyanSoft, major ? 0.75 : 0.32));
     }
-    cv.polyline(pts(A0, A1, 56), 7, alpha('#123a56', 0.85));
-    cv.polyline(pts(A0, A1, 56), 3, alpha('#1d5a80', 0.55));
+    cv.polyline(pts(A0, A1, 28), 7, alpha('#123a56', 0.85));
+    cv.polyline(pts(A0, A1, 28), 3, alpha('#1d5a80', 0.55));
     if (frac !== null && frac !== undefined && frac > 0) {
-        const f = Math.min(1, frac), segs = 40;
+        const f = Math.min(1, frac), segs = 16;
         const seg = (w, colFn) => {
             for (let i = 0; i < segs; i++) {
                 const t0 = i / segs * f, t1 = (i + 1) / segs * f;
@@ -1581,11 +1582,9 @@ function uiStars(cv, cx, cy, r, filled) {
 function uiSide(cv, x, title, v, digits, unit, frac, caption, v2, digits2, unit2, history, lv, lv2) {
     uiHe(cv, x, 128, title, 24);
     const pt = (r, t) => [x - r * Math.cos(Math.PI * t), 286 - r * Math.sin(Math.PI * t)];
-    const arc = (t, col, w) => {
-        const n = Math.max(2, Math.ceil(120 * t)), pts = [];
-        for (let k = 0; k <= n; k++) pts.push(pt(128, k / n * t));
-        cv.polyline(pts, w, col);
-    };
+    // 0.29.0: native arc op instead of a 120-point polyline per arc
+    const arc = (t, col, w) =>
+        cv.arc(x, 286, 128 - w / 2, 128 + w / 2, -90, -90 + 180 * t, col);
     arc(1, '#143650', 7);
     if (v !== null && v !== undefined && isFinite(v) && frac !== null && frac !== undefined && isFinite(frac)) {
         const f = Math.min(1, Math.max(0, frac));
@@ -1595,8 +1594,8 @@ function uiSide(cv, x, title, v, digits, unit, frac, caption, v2, digits2, unit2
         cv.circle(e[0], e[1], 9, alpha(UI.cyan, 0.35));
         cv.circle(e[0], e[1], 4, '#ffffff');
     }
-    for (let j = 0; j <= 48; j++) {
-        const a = pt(136, j / 48), b = pt(j % 4 ? 141 : 148, j / 48);
+    for (let j = 0; j <= 24; j++) {
+        const a = pt(136, j / 24), b = pt(j % 4 ? 141 : 148, j / 24);
         cv.line(a[0], a[1], b[0], b[1], j % 4 ? 1 : 2, j % 4 ? '#2882A3' : '#9EE8FF');
     }
     uiValue(cv, x, 277, v, digits, unit, 76, 32, UI.cyan, lv);
@@ -1605,10 +1604,10 @@ function uiSide(cv, x, title, v, digits, unit, frac, caption, v2, digits2, unit2
     uiValue(cv, x, 411, v2, digits2, unit2, 81, 34, UI.cyan, lv2);
     cv.line(x - 151, 476, x + 151, 476, 1, alpha(UI.cyan, 0.38));
     if (history && history.length) {
-        history.slice(-50).reverse().forEach((h, k) => {
+        history.slice(-50).filter((h, k) => k % 2 === 0).reverse().forEach((h, k) => {
             if (isFinite(h)) {
                 const hh = 2 + 36 * Math.min(1, Math.max(0, h));
-                cv.fillRect(x + 145 - 6 * k, 474 - hh, 4, hh, UI.cyan);
+                cv.fillRect(x + 145 - 12 * k, 474 - hh, 8, hh, UI.cyan);
             }
         });
     }

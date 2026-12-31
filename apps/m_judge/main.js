@@ -775,10 +775,23 @@ mgu.run({
          * tick-driven (up to 60), and redrawing this screen at 60 only
          * costs the head unit; identical frames are already skipped by
          * the kit. Software path keeps the loop's 10 fps. */
+        // 0.29.0 stability (QR log 2026-12-31, 209 renderd reconnects):
+        // at 30 fps with ~6k-word frames the renderer dropped every
+        // 3-5 s; each drop fell back to the software path, which plays
+        // the whole frame on the Canvas + PNG-encodes it at the loop's
+        // fps - saturating the JS thread so renderd could not stay up
+        // (the jump/offset/dead taps in Drift and Gauges). Now: GPU
+        // pace like the proven startup animation (15 fps drift/launch,
+        // 10 gauges/live, 5 static pages) and the software fallback
+        // loop at 2 fps, so a drop recovers instead of spiralling.
+        const frameMs = () => (!splashDone ? 66
+            : mode === 0 || mode === 1 ? 66
+            : mode === 2 && (!gaugesSub || gaugesSub === 'live') ? 100 : 200);
         let lastFrame = 0;
-        ctx.loop('MAIN', 10, guard('render', () => {
+        ctx.loop('MAIN', 2, guard('render', () => {
             const now = Date.now();
-            if (now - lastFrame < 33) return 33 - (now - lastFrame);
+            const pace = frameMs();
+            if (now - lastFrame < pace) return pace - (now - lastFrame);
             lastFrame = now;
             // refresh the snapshot clock so running timers tick between samples
             latest = judge.snapshot(now);
@@ -808,7 +821,7 @@ mgu.run({
             }
             const p = ui.image('MAIN_GFX', cv);
             if (p && p.catch) p.catch(() => {});
-            return 33;   // rest: nothing new to draw for ~33 ms (30 fps cap)
+            return pace;   // rest until the next paced frame (0.29.0)
         }));
 
         log.info('M Judge started, model ' + model() + ', records ' + (saved ? 'loaded' : 'fresh'));
