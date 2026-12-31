@@ -159,7 +159,10 @@ mgu.run({
         const skipSplash = () => {
             if (splashDone) return;
             splashDone = true;
-            if (renderLoop && renderLoop.kick) renderLoop.kick();
+            // 0.43.0: no kick on tap - kicking the loop from inside the
+            // touch handler raced the press repaint and the screen went
+            // black in the car. The loop ticks every 66 ms on the splash
+            // pace, so Gauges draws on the next normal frame.
         };
         setTimeout(skipSplash, 1700);
         setTimeout(skipSplash, 3000); // watchdog, in case the first was lost
@@ -1030,7 +1033,7 @@ mgu.run({
                     // presented frame (the splash) frozen on screen:
                     // send a plain backdrop frame and log, next frame retries.
                     log.error('draw: ' + (e && e.stack || e));
-                    try { cv.fillRect(0, 0, W, fullH, '#02060B'); } catch (e2) { /* ignore */ }
+                    try { cv.fillRect(0, 0, W, fullH, '#02060B'); cv.text('M POWER IL', W / 2, fullH / 2, 64, '#ffffff', { align: 'center', font: 'bold', spacing: 2 }); } catch (e2) { /* ignore */ }
                 }
             }
             const p = ui.image('MAIN_GFX', cv);
