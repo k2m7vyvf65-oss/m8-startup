@@ -1032,21 +1032,77 @@ function trackCell(cv, x, y, w, h, title, value, unit, level, frac, accent, valu
     if (hasBar) gaugeBar(cv, x + 20, y + h - 20, w - 20 - padR, frac, accent);
 }
 
+function mixHex(a, b, t) {
+    const pa = [1, 3, 5].map((i) => parseInt(a.substr(i, 2), 16));
+    const pb = [1, 3, 5].map((i) => parseInt(b.substr(i, 2), 16));
+    return '#' + pa.map((v, i) => {
+        const n = Math.round(v + (pb[i] - v) * Math.max(0, Math.min(1, t)));
+        return (n < 16 ? '0' : '') + n.toString(16);
+    }).join('');
+}
 function arcGauge(cv, cx, cy, r, frac, accent) {
-    // semicircular neon arc with tick marks (reference side gauges)
-    cv.polyline(arcPts(cx, cy, r, Math.PI, Math.PI * 2, 48), 10, '#12233d');
-    for (let i = 0; i <= 20; i++) {
-        const a = Math.PI + i / 20 * Math.PI;
-        const long = i % 5 === 0;
-        cv.line(cx + (r - (long ? 16 : 9)) * Math.cos(a), cy + (r - (long ? 16 : 9)) * Math.sin(a),
-            cx + (r + 4) * Math.cos(a), cy + (r + 4) * Math.sin(a), long ? 3 : 2,
-            alpha(C.cyanSoft, long ? 0.9 : 0.45));
+    // 0.16.0: layered 3D neon arc like the reference render - dark groove
+    // track with top highlight + drop shadow, fine outer ticks, gradient
+    // value arc (deep blue -> cyan -> white-hot tip) with glow layers and
+    // a glowing end cap. Same geometry/values as before.
+    const A0 = Math.PI, A1 = Math.PI * 2;
+    // soft halo behind the whole dial
+    [26, 18, 11].forEach((w, i) =>
+        cv.polyline(arcPts(cx, cy, r, A0, A1, 56), w, alpha(accent, 0.045 + i * 0.035)));
+    // groove: shadow below, dark channel, lit top edge
+    cv.polyline(arcPts(cx, cy + 4, r, A0, A1, 56), 15, alpha('#000000', 0.55));
+    cv.polyline(arcPts(cx, cy, r, A0, A1, 56), 14, '#0a1626');
+    cv.polyline(arcPts(cx, cy, r - 6, A0, A1, 56), 2, alpha(C.cyanSoft, 0.20));
+    cv.polyline(arcPts(cx, cy, r + 6, A0, A1, 56), 1.5, alpha(C.cyanSoft, 0.12));
+    // fine ticks outside the groove, majors longer/brighter
+    for (let i = 0; i <= 40; i++) {
+        const a = A0 + i / 40 * Math.PI, major = i % 5 === 0;
+        const r0 = r + 11, r1 = r + (major ? 22 : 16);
+        cv.line(cx + r0 * Math.cos(a), cy + r0 * Math.sin(a),
+            cx + r1 * Math.cos(a), cy + r1 * Math.sin(a), major ? 2.5 : 1.5,
+            alpha(C.cyanSoft, major ? 0.85 : 0.38));
     }
     if (frac !== null && frac !== undefined && frac > 0) {
-        const f = Math.min(1, frac);
-        cv.polyline(arcPts(cx, cy, r, Math.PI, Math.PI + f * Math.PI, 40), 14, alpha(accent, 0.30));
-        cv.polyline(arcPts(cx, cy, r, Math.PI, Math.PI + f * Math.PI, 40), 7, accent);
+        const f = Math.min(1, frac), segs = 36;
+        const seg = (w, colFn, rr) => {
+            for (let i = 0; i < segs; i++) {
+                const t0 = i / segs * f, t1 = (i + 1) / segs * f;
+                cv.polyline(arcPts(cx, cy, rr || r, A0 + t0 * Math.PI, A0 + t1 * Math.PI, 3),
+                    w, colFn(i / segs));
+            }
+        };
+        seg(20, (t) => alpha(mixHex(C.mDark, accent, t), 0.16));          // outer glow
+        seg(12, (t) => alpha(mixHex(C.blue, accent, t), 0.38));           // mid glow
+        seg(7, (t) => mixHex(C.blue, mixHex(accent, '#ffffff', 0.55), t)); // gradient core
+        seg(2, () => alpha('#ffffff', 0.75), r - 2.5);                     // top highlight
+        // glowing end cap at the value tip
+        const ea = A0 + f * Math.PI, ex = cx + r * Math.cos(ea), ey = cy + r * Math.sin(ea);
+        cv.circle(ex, ey, 13, alpha(accent, 0.18));
+        cv.circle(ex, ey, 8, alpha(accent, 0.38));
+        cv.circle(ex, ey, 4.5, '#ffffff');
     }
+    // start cap
+    cv.circle(cx - r, cy, 5, alpha(C.cyanSoft, 0.55));
+}
+function coolantIcon(cv, x, y, col) {
+    // thermometer over waves, like the reference coolant glyph
+    cv.polyline([[x, y - 20], [x, y + 8]], 7, alpha(col, 0.35));
+    cv.polyline([[x, y - 20], [x, y + 8]], 3.5, col);
+    cv.circle(x, y + 13, 8, alpha(col, 0.35)); cv.circle(x, y + 13, 4.5, col);
+    [0, 1].forEach((row) => {
+        const pts = [];
+        for (let i = 0; i <= 16; i++) pts.push([x - 22 + i * 2.75, y + 25 + row * 8 + Math.sin(i / 16 * Math.PI * 2) * 3]);
+        cv.polyline(pts, 2.5, alpha(col, row ? 0.55 : 0.95));
+    });
+}
+function oilIcon(cv, x, y, col) {
+    // oil-can glyph with a drip, like the reference engine-oil icon
+    const body = [[x - 19, y + 15], [x - 19, y - 3], [x - 6, y - 11], [x + 11, y - 11], [x + 19, y - 3], [x + 19, y + 15]];
+    cv.polyline(body.concat([body[0]]), 5, alpha(col, 0.30));
+    cv.polyline(body.concat([body[0]]), 2.5, col);
+    cv.line(x + 11, y - 11, x + 27, y - 21, 3.5, col);        // spout
+    cv.circle(x + 31, y - 14, 4, col);                        // drip
+    cv.line(x - 19, y + 5, x + 19, y + 5, 2.5, alpha(col, 0.7)); // oil level
 }
 function waveform(cv, x, y, w, accent, seed) {
     // little cyan bar waveform under the side values (reference)
@@ -1054,18 +1110,23 @@ function waveform(cv, x, y, w, accent, seed) {
     for (let i = 0; i < n; i++) {
         const t = i / n;
         const h = 4 + 15 * Math.abs(Math.sin(t * 9 + seed) * Math.sin(t * 3.1 + seed * 2));
-        cv.fillRect(x + i * (w / n), y - h, w / n - 2.5, h, alpha(accent, 0.7));
+        cv.fillRect(x + i * (w / n), y - h, w / n - 3, h, alpha(mixHex(C.pink, accent, t), 0.28 + 0.4 * Math.abs(Math.sin(t * 9 + seed))));
     }
 }
 function bigValue(cv, value, unit, cx, y, size, col, accent) {
-    // big italic-style number with smaller coloured unit beside it
-    const txt = value;
-    neonText(cv, txt, cx - (unit ? 34 : 0), y, size, col, accent,
-        { align: 'center', font: 'num' });
+    // big number with drop shadow + soft accent under-glow (3D depth),
+    // smaller coloured unit beside it
+    const txt = value, tx = cx - (unit ? 34 : 0);
+    cv.text(txt, tx + 3, y + 5, size, alpha('#000000', 0.75), { align: 'center', font: 'num' });
+    [[-3, 0], [3, 0], [0, 3]].forEach((o) =>
+        cv.text(txt, tx + o[0], y + o[1], size, alpha(accent, 0.16), { align: 'center', font: 'num' }));
+    cv.text(txt, tx, y, size, col, { align: 'center', font: 'num' });
+    cv.text(txt, tx, y - 2, size, alpha('#ffffff', 0.22), { align: 'center', font: 'num' });
     if (unit) {
         const tw = cv.textWidth ? cv.textWidth(txt, size, { font: 'num' }) : size * 1.7;
-        cv.text(unit, cx - 34 + tw / 2 + 12, y, Math.round(size * 0.38),
-            accent, { align: 'left', font: 'bold' });
+        const ux = tx + tw / 2 + 12, us = Math.round(size * 0.38);
+        cv.text(unit, ux + 2, y + 3, us, alpha('#000000', 0.7), { align: 'left', font: 'bold' });
+        cv.text(unit, ux, y, us, accent, { align: 'left', font: 'bold' });
     }
 }
 
@@ -1075,13 +1136,15 @@ function drawGauges(cv, s) {
     const g = s.gauges || {}, lv = g.levels || {};
     const colOf = (level) => LEVEL_COL[level] || C.text;
     // column dividers (reference: boost/oil-pressure | car | gearbox/charge)
-    [408, 1192].forEach((x) => cv.line(x, 122, x, 500, 2, alpha(C.cyanSoft, 0.28)));
+    [408, 1192].forEach((x) => { for (let i = 0; i < 12; i++)
+        cv.line(x, 122 + i * 32, x, 122 + (i + 1) * 32, 2,
+            alpha(C.cyanSoft, 0.05 + 0.24 * Math.sin(i / 11 * Math.PI))); });
 
     /* LEFT: boost arc + oil pressure */
     label(cv, 'גדישה', 208, 148, 28, C.text, 'center');
-    arcGauge(cv, 208, 268, 104,
+    arcGauge(cv, 208, 280, 100,
         g.boostBar === null || g.boostBar === undefined ? null : g.boostBar / 2.2, C.cyan);
-    bigValue(cv, fmt(g.boostBar, 2), 'bar', 208, 268, 76, colOf(lv.boostBar), C.cyan);
+    bigValue(cv, fmt(g.boostBar, 2), 'bar', 208, 280, 76, colOf(lv.boostBar), C.cyan);
     cv.line(36, 292, 380, 292, 2, alpha(C.cyanSoft, 0.30));
     label(cv, 'לחץ שמן', 208, 326, 28, C.text, 'center');
     bigValue(cv, fmt(g.oilPressureBar, 1), 'bar', 208, 392, 72, colOf(lv.oilPressureBar), C.cyan);
@@ -1089,17 +1152,19 @@ function drawGauges(cv, s) {
 
     /* RIGHT: gearbox-oil arc + charge-air temperature */
     label(cv, 'שמן גיר', 1392, 148, 28, C.text, 'center');
-    arcGauge(cv, 1392, 268, 104, g.gearboxFrac, C.cyan);
-    bigValue(cv, fmt(g.gearboxTemp, 0), '°C', 1392, 268, 76, colOf(lv.gearboxTemp), C.cyan);
+    arcGauge(cv, 1392, 280, 100, g.gearboxFrac, C.cyan);
+    bigValue(cv, fmt(g.gearboxTemp, 0), '°C', 1392, 280, 76, colOf(lv.gearboxTemp), C.cyan);
     cv.line(1220, 292, 1564, 292, 2, alpha(C.cyanSoft, 0.30));
     label(cv, 'טמפרטורת קולר', 1392, 326, 28, C.text, 'center');
     bigValue(cv, fmt(g.chargeAir, 0), '°C', 1392, 392, 72, colOf(lv.chargeAir), C.cyan);
     waveform(cv, 1232, 478, 320, C.cyan, 4.1);
 
     /* CENTRE: coolant + engine oil over the car on its neon ring */
-    label(cv, 'נוזל קירור', 620, 150, 27, C.text, 'center');
+    coolantIcon(cv, 514, 122, C.cyan);
+    label(cv, 'נוזל קירור', 632, 150, 27, C.text, 'center');
     bigValue(cv, fmt(g.coolant, 0), '°C', 620, 224, 96, colOf(lv.coolant), C.cyan);
-    label(cv, 'שמן מנוע', 980, 150, 27, C.text, 'center');
+    oilIcon(cv, 878, 130, C.amber);
+    label(cv, 'שמן מנוע', 992, 150, 27, C.text, 'center');
     bigValue(cv, fmt(g.oil, 0), '°C', 980, 224, 96, colOf(lv.oil), C.amber);
     cv.line(800, 132, 800, 210, 2, alpha(C.cyanSoft, 0.30));
     drawCarImage(cv, 428, 190, 744, 243); // photo car + neon ring (reference)
