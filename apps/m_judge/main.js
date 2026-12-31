@@ -167,6 +167,7 @@ mgu.run({
         setTimeout(skipSplash, 1700);
         setTimeout(skipSplash, 3000); // watchdog, in case the first was lost
         let gaugesSub = null; // Gauges sub-page: null | 'misfires' | 'live' | 'selection' (0.26.0)
+        let driftSub = null; // Drift sub-tab: null | 'petzael' (מסלול פצאל)
         let diarySub = null;  // Diary sub-page: null | 'settings' (0.12.0)
         const liveUi = { group: 'all', page: 0 }; // Live Data filter/page
         const dynoUi = { message: '', until: 0 }; // dyno שמירה/השוואה toast (0.44.0: was never declared - every post-splash frame threw ReferenceError and the catch sent a black backdrop; QR log 2026-12-31)
@@ -738,6 +739,7 @@ mgu.run({
             if (mode !== i && (mode === 5 || mode === 6)) stopScans();
             mode = i;
             gaugesSub = null;   // any top tab lands on the mode itself
+            driftSub = null;
             diarySub = null;
             setDiagPolling();
             if (i === 5 && discovery.phase !== 'running' && discovery.phase !== 'done') runDiscovery();
@@ -755,6 +757,9 @@ mgu.run({
         const actions = {
             mode: guard('actMode', (i) => setMode(i)),
             gaugesSub: guard('actGaugesSub', (sub) => setGaugesSub(sub)),
+            driftSub: guard('actDriftSub', (sub) => { splashDone = true; mode = 0; driftSub = sub; }),
+            petzaelKind: guard('actPetzaelKind', (k) => judge.petzael.setKind(k)),
+            petzaelMark: guard('actPetzaelMark', () => { judge.petzael.markStart(Date.now()); saveRecords(true); }),
             slot: guard('actSlot', (si) => applySettings(cycleGaugeSlot(judge.settings, si), false)),
             selectionToggle: guard('actSelection', (key) =>
                 applySettings(toggleGaugeSignal(judge.settings, key), false)),
@@ -822,6 +827,8 @@ mgu.run({
         // falls back to the HMI image and canvas targets/taps never reach
         // the app - only HMI bar buttons work there. Hidden where the kit
         // runs the screen, like the mode buttons.
+        if (ui.onClick) ui.onClick('BTN_PETZAEL', guard('petzaelButton', () => { splashDone = true; mode = 0; driftSub = 'petzael'; }));
+        if (ctx.hideButton) ctx.hideButton('BTN_PETZAEL');
         [['BTN_LIVE', 'live'], ['BTN_MISFIRES', 'misfires'], ['BTN_SELECT', 'selection']]
             .forEach(([btn, sub]) => {
                 if (ui.onClick) ui.onClick(btn, guard('subButton', () => setGaugesSub(sub)));
@@ -833,6 +840,18 @@ mgu.run({
                 const rects = view.tabRects();
                 for (let i = 0; i < rects.length; i++) {
                     if (inRect(rects[i])) { actions.mode(i); return; }
+                }
+                if (mode === 0) {
+                    const sr = view.driftSubRects();
+                    if (inRect(sr.petzael)) { actions.driftSub('petzael'); return; }
+                    if (inRect(sr.drift)) { actions.driftSub(null); return; }
+                    if (driftSub === 'petzael') {
+                        const pr = view.petzaelRects();
+                        if (inRect(pr.lap)) { actions.petzaelKind('lap'); return; }
+                        if (inRect(pr.drift)) { actions.petzaelKind('drift'); return; }
+                        if (inRect(pr.auto)) { actions.petzaelKind('auto'); return; }
+                        if (inRect(pr.mark)) { actions.petzaelMark(); return; }
+                    }
                 }
                 if (mode === 2 && !gaugesSub) {
                     const gr = view.gaugesRects();
@@ -1018,12 +1037,12 @@ mgu.run({
                 splashDone = true;
                 try {
                 view.draw(cv, {
-                    mode, gaugesSub, diarySub, settingsPage: diarySub === 'settings',
+                    mode, gaugesSub, driftSub, appTitle: 'M POWER IL', diarySub, settingsPage: diarySub === 'settings',
                     misfirePage: gaugesSub === 'misfires',
                     livePage: gaugesSub === 'live', model: model(), fullH,
                     actions,   // view registers every drawn button as a target
                     settings: latest.settings,
-                    data: latest.data, drift: latest.drift, launch: latest.launch, dyno: latest.dyno,
+                    data: latest.data, drift: latest.drift, petzael: latest.petzael, launch: latest.launch, dyno: latest.dyno,
                     misfires: latest.misfires,
                     gauges: latest.gauges, live: latest.live, liveUi,
                     diary: latest.diary, discovery, faults,
@@ -1048,6 +1067,7 @@ mgu.run({
             view.preloadImage('frontimage');
             setTimeout(() => view.preloadImage('ringimage'), 1800);
             setTimeout(() => view.preloadImage('rearimage'), 3200);
+            setTimeout(() => view.preloadImage('petzaelimage'), 4200);
         }
         log.info('M Power IL started, model ' + model() + ', records ' + (saved ? 'loaded' : 'fresh'));
     },

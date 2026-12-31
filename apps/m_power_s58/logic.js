@@ -399,6 +399,120 @@ class DriftJudge {
     }
 }
 
+
+/* ---------------- Petzael circuit (sub-tab under Drift) ----------------
+ * No GPS signal is verified in the car, so position is an ESTIMATE:
+ * the driver marks the start line by hand (סמן התחלה; pressing it again
+ * after a full lap finishes the lap), corners are counted in order
+ * 1..17 from lateral-G cornering events, and a corner is marked drift
+ * when the estimated drift angle there was big. Sectors split at the
+ * corner-6 and corner-12 detections. Kind: הקפה / דריפט / אוטומטי
+ * (auto = drift once a real slide is seen, lap otherwise). */
+class PetzaelJudge {
+    constructor() {
+        this.kind = 'auto'; this.running = false; this.completed = false;
+        this.startT = null; this.lastT = null; this.elapsed = 0;
+        this.lastLap = null; this.bestLap = null; this.newBest = false;
+        this.sectors = [null, null, null]; this.sectorMark = 0;
+        this.corners = []; this.nextCorner = 1;
+        this.inCorner = false; this.cornerPeak = 0; this.cornerDrift = false;
+        this.maxSpeed = 0; this.distance = 0; this.score0 = 0;
+        this.driftTotal = 0; this.multiplier = 1; this.liveAngle = 0;
+        this.sawDrift = false; this.completedLap = null;
+        this.resetCorners();
+    }
+    resetCorners() {
+        this.corners = [];
+        for (let i = 0; i < 17; i++) this.corners.push({ n: i + 1, passed: false, angle: 0 });
+        this.nextCorner = 1;
+    }
+    setKind(kind) {
+        if (kind === 'lap' || kind === 'drift' || kind === 'auto') this.kind = kind;
+        return this.kind;
+    }
+    effectiveKind() {
+        if (this.kind !== 'auto') return this.kind;
+        return this.sawDrift ? 'drift' : 'lap';
+    }
+    /* Manual start/finish line. First press starts; a press after at
+     * least 10 counted corners and 20 s finishes the lap. */
+    markStart(now) {
+        const t = now || Date.now();
+        if (this.running && this.elapsed >= 20 && this.nextCorner > 10) {
+            this.running = false; this.completed = true;
+            this.lastLap = this.elapsed;
+            this.sectors[2] = this.elapsed - this.sectorMark;
+            this.newBest = this.bestLap === null || this.lastLap < this.bestLap;
+            if (this.newBest) this.bestLap = this.lastLap;
+            this.completedLap = this.lastLap;
+            return 'finish';
+        }
+        this.running = true; this.completed = false; this.newBest = false;
+        this.startT = t; this.elapsed = 0; this.distance = 0; this.maxSpeed = 0;
+        this.sectors = [null, null, null]; this.sectorMark = 0;
+        this.inCorner = false; this.cornerPeak = 0; this.cornerDrift = false;
+        this.sawDrift = false; this.score0 = this.driftTotal;
+        this.resetCorners();
+        return 'start';
+    }
+    feed(d, t, drift) {
+        const dt = this.lastT === null ? 0 : clamp((t - this.lastT) / 1000, 0, 0.5);
+        this.lastT = t;
+        if (drift) {
+            if (isFinite(drift.sessionTotal)) this.driftTotal = drift.sessionTotal;
+            if (isFinite(drift.multiplier)) this.multiplier = drift.multiplier;
+            this.liveAngle = Math.abs(drift.angleDeg || 0);
+        }
+        if (!this.running) return;
+        this.elapsed = Math.max(0, (t - this.startT) / 1000);
+        const speed = num(d && d.speed) || 0;
+        const g = Math.abs(num(d && d.gLat) || 0);
+        if (speed > this.maxSpeed) this.maxSpeed = speed;
+        this.distance += speed / 3.6 * dt;
+        if (this.liveAngle >= 15 && speed >= 25) this.sawDrift = true;
+        // corner event: sustained lateral G at speed, ends when it drops
+        if (!this.inCorner && speed >= 25 && g >= 0.28 && this.nextCorner <= 17) {
+            this.inCorner = true; this.cornerPeak = this.liveAngle;
+            this.cornerDrift = this.liveAngle >= 15;
+        } else if (this.inCorner) {
+            if (this.liveAngle > this.cornerPeak) this.cornerPeak = this.liveAngle;
+            if (this.liveAngle >= 15) this.cornerDrift = true;
+            if (g < 0.16 || speed < 15) {
+                this.inCorner = false;
+                const c = this.corners[this.nextCorner - 1];
+                if (c) {
+                    c.passed = true;
+                    c.angle = this.cornerDrift ? Math.round(this.cornerPeak) : 0;
+                }
+                if (this.nextCorner === 6 || this.nextCorner === 12) {
+                    const idx = this.nextCorner === 6 ? 0 : 1;
+                    this.sectors[idx] = this.elapsed - this.sectorMark;
+                    this.sectorMark = this.elapsed;
+                }
+                this.nextCorner = Math.min(18, this.nextCorner + 1);
+                this.cornerPeak = 0; this.cornerDrift = false;
+            }
+        }
+    }
+    snapshot(now) {
+        if (this.running && now) this.elapsed = Math.max(this.elapsed, (now - this.startT) / 1000);
+        const driftCorners = this.corners.filter((c) => c.angle > 0);
+        return {
+            kind: this.kind, effectiveKind: this.effectiveKind(),
+            running: this.running, completed: this.completed,
+            elapsed: this.elapsed, lastLap: this.lastLap, bestLap: this.bestLap,
+            newBest: this.newBest, sectors: this.sectors.slice(),
+            corners: this.corners.map((c) => ({ n: c.n, passed: c.passed, angle: c.angle })),
+            nextCorner: this.nextCorner, maxSpeed: this.maxSpeed,
+            distance: this.distance, liveAngle: this.liveAngle,
+            score: Math.max(0, Math.round(this.driftTotal - this.score0)),
+            multiplier: this.multiplier,
+            driftCount: driftCorners.length,
+            maxAngle: driftCorners.reduce((m, c) => Math.max(m, c.angle), 0),
+        };
+    }
+}
+
 /* ---------------- Launch Judge ---------------- */
 
 /** Interpolated time (ms) at which speed crossed `target` between two samples. */
@@ -809,6 +923,7 @@ const emptyRecords = () => ({
     maxSpeed: 0, maxGLat: 0, maxGLong: 0, maxRpm: 0,
     bestDynoHp: 0, bestDynoHpRpm: 0, bestDynoTorqueKgm: 0, bestDynoTorqueRpm: 0,
     dynoSavedRun: null, // last שמירה run (0.40.0), for השוואה overlay
+    bestPetzaelLap: null, // מסלול פצאל best lap seconds (manual start line)
 });
 
 class Diary {
@@ -854,6 +969,10 @@ class Diary {
         this.allTime.dynoSavedRun = normalizeDynoRun(run);
         if (this.allTime.dynoSavedRun) this.dirty = true;
         return this.allTime.dynoSavedRun;
+    }
+    notePetzael(seconds) {
+        this._lower(this.session, 'bestPetzaelLap', seconds, false);
+        this._lower(this.allTime, 'bestPetzaelLap', seconds, true);
     }
     noteDrift(score, stars) {
         this._raise(this.session, 'bestDriftScore', score, false);
@@ -1563,10 +1682,12 @@ function demoLiveState(d, t) {
 class Judge {
     constructor(savedRecords, opts) {
         this.drift = new DriftJudge();
+        this.petzael = new PetzaelJudge();
         this.launch = new LaunchJudge();
         this.dyno = new DynoJudge();
         this.diary = new Diary(savedRecords);
         this.dyno.savedRun = this.diary.allTime.dynoSavedRun;
+        this.petzael.bestLap = this.diary.allTime.bestPetzaelLap;
         // launch שיא קודם = all-time diary best before this session's runs
         this.launch.best.t0100 = this.diary.allTime.best0100;
         this.launch.best.t100200 = this.diary.allTime.best100200;
@@ -1600,6 +1721,11 @@ class Judge {
     feed(d, t) {
         this.data = d || {};
         const finishedDrift = this.drift.feed(this.data, t);
+        this.petzael.feed(this.data, t, this.drift.snapshot());
+        if (this.petzael.completedLap !== null) {
+            this.diary.notePetzael(this.petzael.completedLap);
+            this.petzael.completedLap = null;
+        }
         if (finishedDrift && finishedDrift.score > 0) {
             this.diary.noteDrift(finishedDrift.score, finishedDrift.stars);
         }
@@ -1620,6 +1746,7 @@ class Judge {
         return {
             data: this.data,
             drift: this.drift.snapshot(),
+            petzael: this.petzael.snapshot(now || Date.now()),
             launch: this.launch.snapshot(now || Date.now()),
             dyno: this.dyno.snapshot(),
             misfires: misfireState(this.data && this.data.demo ? demoMisfires() : this.misfires),
@@ -1649,7 +1776,7 @@ module.exports = {
     MODELS, MODEL_NAMES, MODEL_SPECS, SETTING_LIMITS,
     defaultSettings, normalizeSettings, adjustSetting, settingsState,
     GAUGE_SIGNALS, DEFAULT_GAUGE_SLOTS, gaugeSignal, normalizeGaugeSlots, cycleGaugeSlot, toggleGaugeSignal,
-    STAR_AT, starsFor, DriftJudge, LaunchJudge,
+    STAR_AT, starsFor, DriftJudge, LaunchJudge, PetzaelJudge,
     DRIFT_BONUSES, estimateDriftAngle, estimateYawRate,
     MISFIRE_MIDS, MISFIRE_DIDS, MISFIRE_ORDER, MISFIRE_TID, misfireCountFromRecords, misfireLevel,
     misfireState, demoMisfires,

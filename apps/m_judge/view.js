@@ -63,7 +63,7 @@ function preloadImage(name) {
 }
 /* Synchronous load for PC preview/tests only (never called in the car). */
 function preloadImagesSync() {
-    ['carimage', 'ringimage', 'rearimage', 'frontimage'].forEach((name) => {
+    ['carimage', 'ringimage', 'rearimage', 'frontimage', 'petzaelimage'].forEach((name) => {
         const st = imgState(name);
         if (st.rgba) return;
         try {
@@ -854,6 +854,7 @@ function drawDrift(cv, s) {
     });
     line(0, 98, W, 98, UI.cyan, 1, 0.45);
     line(1399, 97, 1572, 97, UI.cyan, 4);
+    drawDriftSubTabs(cv, 'drift');
     [392, 1208].forEach((x) => line(x, 111, x, 507, UI.cyan, 1, 0.47));
 
     // centre floor grid + score / multiplier
@@ -1032,6 +1033,168 @@ function drawDrift(cv, s) {
             summary.newRecord ? UI.gold : UI.dim, 'right');
     }
 }
+
+/* ---------------- Petzael circuit (sub-tab under Drift) ----------------
+ * Like the owner preview petzael-tab-after.png: exact circuit outline
+ * from his map photo (petzaelimage.js, names removed, numbers only),
+ * lap panel left, drift summary right, הקפה/דריפט/אוטומטי/סמן התחלה
+ * buttons BELOW the track so nothing covers it. Position/corners are
+ * estimates (no GPS): manual start line, corners counted from lateral
+ * G in logic.js PetzaelJudge. */
+const PETZAEL_NUMBERS = { 1:[699,387],2:[784,291],3:[888,282],4:[999,368],5:[988,278],
+    6:[1033,198],7:[939,185],8:[996,138],9:[930,55],10:[161,130],11:[232,259],
+    12:[132,332],13:[173,411],14:[294,331],15:[300,246],16:[385,207],17:[331,315] };
+const PETZAEL_BADGES = { 13:[258,362],16:[505,272],17:[452,368],4:[855,402],
+    5:[862,330],7:[800,232],8:[820,188] };
+function driftSubRects() {
+    return {
+        drift: { x: 1372, y: 108, w: 214, h: 32 },
+        petzael: { x: 1146, y: 108, w: 214, h: 32 },
+    };
+}
+function petzaelRects() {
+    const y = 462, h = 44, w = 228;
+    return {
+        lap: { x: 1240 - w, y, w: w - 14, h },
+        drift: { x: 1240 - 2 * w, y, w: w - 14, h },
+        auto: { x: 1240 - 3 * w, y, w: w - 14, h },
+        mark: { x: 1240 - 4 * w, y, w: w - 14, h },
+    };
+}
+function drawDriftSubTabs(cv, active) {
+    const r = driftSubRects();
+    [['drift', 'דריפט'], ['petzael', 'מסלול פצאל']].forEach((pair) => {
+        const b = r[pair[0]], on = active === pair[0];
+        if (on) cv.roundRect(b.x, b.y, b.w, b.h, 10, UI.cyan);
+        else cv.strokeRoundRect(b.x, b.y, b.w, b.h, 10, 2, alpha(UI.dim, 0.55));
+        uiHe(cv, b.x + b.w / 2, b.y + 24, pair[1], 23, on ? '#02060B' : UI.dim);
+    });
+}
+function fmtLap(v) {
+    if (v === null || v === undefined || !isFinite(v)) return '--:--.---';
+    const m = Math.floor(v / 60), s = v - m * 60;
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(3);
+}
+function drawPetzael(cv, s) {
+    const pz = s.petzael || {};
+    const pink = '#FF2D78', orange = '#FF8C00', green = '#00E68C';
+    const model = s.model === 'M8' ? 'M8 / F93'
+        : (s.model || '') + (typeof CHASSIS !== 'undefined' && CHASSIS[s.model] ? ' / ' + CHASSIS[s.model] : '');
+    cv.fillRect(0, 0, W, H, UI.bg);
+    cv.fillRect(0, 0, W, 54, UI.head);
+    uiStripes(cv, 40, 15);
+    uiNum(cv, 158, 39, model, 25, UI.white);
+    uiHe(cv, 800, 40, 'מסלול פצאל', 34, UI.cyan);
+    uiNum(cv, 1392, 40, s.appTitle || 'M POWER IL', 35, UI.white);
+    uiStripes(cv, 1526, 15);
+    cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
+    const tab = W / 7;
+    ['סריקת תקלות', 'גילוי', 'יומן שיאים', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+        if (i) cv.line(i * tab, 65, i * tab, 88, 1, alpha(UI.blue, 0.52));
+        uiHe(cv, (i + 0.5) * tab, 85, t, 24, i === 6 ? UI.white : UI.dim);
+    });
+    cv.line(0, 98, W, 98, 1, alpha(UI.cyan, 0.45));
+    cv.line(1399, 97, 1572, 97, 4, UI.cyan);
+    drawDriftSubTabs(cv, 'petzael');
+
+    const panelBox = (x, w, col) => {
+        cv.roundRect(x, 146, w, 306, 14, '#050C14');
+        cv.strokeRoundRect(x, 146, w, 306, 14, 2, col);
+    };
+    panelBox(16, 234, pink);
+    panelBox(266, 974, UI.cyan);
+    panelBox(1256, 328, UI.gold);
+
+    // track image: exact outline, uniform scale, inside centre panel
+    const ix = 413, iy = 150, iw = 680, ih = 298;
+    if (!drawImage(cv, 'petzaelimage', ix, iy, iw, ih)) {
+        uiHe(cv, 753, 310, 'מסלול פצאל', 34, UI.dim);
+    }
+    const T = (px, py) => [ix + (px - 108) / 951 * iw, iy + (py - 32) / 417 * ih];
+    const corners = pz.corners || [];
+    // start flag by turn 1
+    const f = T(632, 386);
+    for (let r2 = 0; r2 < 3; r2++) for (let c2 = 0; c2 < 4; c2++)
+        cv.fillRect(f[0] + c2 * 7, f[1] - 26 + r2 * 7, 7, 7, (r2 + c2) % 2 ? '#000000' : '#ffffff');
+    cv.circle(f[0], f[1], 7, green);
+    // corner numbers; passed = green ring, drift = pink/orange + badge
+    corners.forEach((c) => {
+        const p = PETZAEL_NUMBERS[c.n]; if (!p) return;
+        const xy = T(p[0], p[1]);
+        const col = c.angle > 0 ? (c.angle >= 30 ? pink : orange)
+            : c.passed ? green : '#ffffff';
+        if (c.passed) cv.circle(xy[0], xy[1], 17, alpha(col, 0.28));
+        cv.circle(xy[0], xy[1], 12, '#030A10');
+        cv.arc(xy[0], xy[1], 11, 13, 0, 360, col);
+        uiNum(cv, xy[0], xy[1] + 6, String(c.n), 16, '#ffffff');
+        if (c.angle > 0) {
+            const bp = PETZAEL_BADGES[c.n] || [p[0], p[1] - 62];
+            const b = T(bp[0], bp[1]);
+            cv.line(b[0], b[1], xy[0], xy[1], 2, alpha(col, 0.8));
+            cv.circle(xy[0] - 14, xy[1] + 12, 13, alpha('#aab4be', 0.16)); // smoke
+            cv.circle(xy[0] + 4, xy[1] + 15, 16, alpha('#aab4be', 0.13));
+            cv.roundRect(b[0] - 38, b[1] - 21, 76, 42, 11, '#030A10');
+            cv.strokeRoundRect(b[0] - 38, b[1] - 21, 76, 42, 11, 3, col);
+            uiNum(cv, b[0], b[1] + 13, c.angle + '°', 34, col);
+        }
+    });
+    // car dot at next corner while running
+    if (pz.running && pz.nextCorner >= 1 && pz.nextCorner <= 17) {
+        const p = PETZAEL_NUMBERS[pz.nextCorner], xy = T(p[0], p[1]);
+        cv.circle(xy[0], xy[1], 20, alpha(UI.cyan, 0.30));
+        cv.circle(xy[0], xy[1], 8, UI.cyan);
+    }
+
+    // left: lap
+    uiHe(cv, 133, 180, 'זמן הקפה', 26, UI.white);
+    uiNum(cv, 133, 222, fmtLap(pz.running || pz.completed ? pz.elapsed : pz.lastLap), 42, UI.cyan);
+    uiHe(cv, 238, 258, 'מיטב', 23, UI.gold, 'right');
+    uiNum(cv, 78, 258, fmtLap(pz.bestLap), 25, green);
+    ['א', 'ב', 'ג'].forEach((nm, i) => {
+        const y = 300 + i * 42;
+        uiHe(cv, 238, y, 'סקטור ' + nm, 23, UI.white, 'right');
+        const v = (pz.sectors || [])[i];
+        uiNum(cv, 72, y, v === null || v === undefined ? '--:--' : Number(v).toFixed(3),
+            25, [green, UI.gold, pink][i]);
+    });
+    if (pz.completed) uiHe(cv, 133, 438, 'הקפה הושלמה', 25, green);
+    else if (pz.running) uiHe(cv, 133, 438, 'פנייה הבאה ' + Math.min(17, pz.nextCorner || 1), 23, UI.gold);
+    else uiHe(cv, 133, 438, 'סמן התחלה בקו', 23, UI.dim);
+
+    // right: drift summary / live
+    const done = pz.completed;
+    uiHe(cv, 1420, 180, done ? 'סיכום דריפט' : 'דריפט חי', 27, UI.gold);
+    uiNum(cv, 1420, 228, Math.round(done ? (pz.maxAngle || 0) : (pz.liveAngle || 0)) + '°', 52, pink);
+    uiHe(cv, 1420, 256, done ? 'זווית מקס׳' : 'זווית אומדן', 21, UI.dim);
+    uiHe(cv, 1420, 292, done ? 'ניקוד סופי' : 'ניקוד', 24, UI.white);
+    uiNum(cv, 1420, 334, fmtThousands(pz.score || 0), 46, UI.cyan);
+    if (done && pz.newBest) uiHe(cv, 1420, 364, 'שיא חדש', 24, green);
+    stars(cv, 1420, 392, 15, done ? Math.min(5, Math.floor((pz.score || 0) / 4000)) : 0);
+    uiHe(cv, 1548, 432, 'פניות דריפט', 22, UI.white, 'right');
+    uiNum(cv, 1330, 432, String(pz.driftCount || 0), 30, UI.white);
+    uiHe(cv, 1548, 448 + 0, '', 1, UI.white, 'right');
+
+    // buttons below the track - never over it
+    const r = petzaelRects();
+    const kind = pz.kind || 'auto';
+    [['lap', 'הקפה', UI.cyan], ['drift', 'דריפט', pink], ['auto', 'אוטומטי', UI.gold]]
+        .forEach((pair) => {
+            const b = r[pair[0]], on = kind === pair[0];
+            if (on) cv.roundRect(b.x, b.y, b.w, b.h, 12, pair[2]);
+            else cv.strokeRoundRect(b.x, b.y, b.w, b.h, 12, 2, pair[2]);
+            uiHe(cv, b.x + b.w / 2, b.y + 30, pair[1], 26, on ? '#02060B' : pair[2]);
+        });
+    cv.strokeRoundRect(r.mark.x, r.mark.y, r.mark.w, r.mark.h, 12, 2, UI.white);
+    uiHe(cv, r.mark.x + r.mark.w / 2, r.mark.y + 30, 'סמן התחלה', 26, UI.white);
+    // legend
+    [['עבר', green], ['דריפט', pink], ['עשן', '#aab4be']].forEach((pair, i) => {
+        const cx = 1548 - i * 104;
+        cv.circle(cx, 484, 8, pair[1]);
+        uiHe(cv, cx - 14, 492, pair[0], 21, UI.white, 'right');
+    });
+    uiHe(cv, 16, 492, 'בלי GPS · פניות לפי G · אומדן', 19, UI.dim, 'left');
+}
+
 function drawLaunch(cv, s) {
     // 0.22.0: owner M-Judge-Launch.zip spec on 1600x520, same chrome as
     // gauges/drift: bg #02060B, turquoise #09DEFF, gold #FFC12C, Barlow
@@ -2538,7 +2701,8 @@ function draw(cv, state) {
     const fullH = state.fullH > H ? state.fullH : H;
     if (fullH > H) cv.gradientRect(0, H, W, fullH - H, [[0, UI.bg], [1, '#01030A']]);
     // every screen draws its own owner-spec chrome (0.26.0)
-    DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);
+    if (state.mode === 0 && state.driftSub === 'petzael') drawPetzael(cv, state);
+    else DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);
     registerTargets(cv, state);
 }
 
@@ -2558,6 +2722,18 @@ function registerTargets(cv, state) {
     const t = (r, run, key) => { if (r) cv.target(r.x, r.y, r.w, r.h, run, key, 10); };
     tabRects().forEach((r, i) => t(r, () => a.mode(i), 'mode-' + i));
     const mode = state.mode, sub = state.gaugesSub;
+    if (mode === 0) {
+        const sr = driftSubRects();
+        t(sr.drift, () => a.driftSub(null), 'drift-sub-drift');
+        t(sr.petzael, () => a.driftSub('petzael'), 'drift-sub-petzael');
+        if (state.driftSub === 'petzael') {
+            const pr = petzaelRects();
+            t(pr.lap, () => a.petzaelKind('lap'), 'petzael-lap');
+            t(pr.drift, () => a.petzaelKind('drift'), 'petzael-drift');
+            t(pr.auto, () => a.petzaelKind('auto'), 'petzael-auto');
+            t(pr.mark, () => a.petzaelMark(), 'petzael-mark');
+        }
+    }
     if (mode === 2 && !sub) {
         const gr = gaugesRects();
         gr.slots.forEach((r, i) => t(r, () => a.slot(i), 'slot-' + i));
@@ -2629,4 +2805,4 @@ function registerTargets(cv, state) {
     }
 }
 
-module.exports = { draw, drawSplash, preloadImage, preloadImagesSync, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, dynoRects, FAULTS_PER_PAGE, MODES, W, H };
+module.exports = { draw, drawSplash, preloadImage, preloadImagesSync, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, dynoRects, driftSubRects, petzaelRects, FAULTS_PER_PAGE, MODES, W, H };

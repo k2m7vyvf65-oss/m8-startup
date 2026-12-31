@@ -1,5 +1,5 @@
 {
-  "description": "1.0.3 splash logo is the owner's black M4 front photo with yellow DRL (splash only; Discovery keeps the previous front image). 1.0.2 launch car is now a black BMW M4 Competition G82 rear view (was the M8 rear), suitable for M2/M3/M4 S58. 1.0.1 drift/gauges car is now a black BMW M4 Competition G82 on the neon ring (was the M8 ring car), suitable for M2/M3/M4 S58. 1.0.0 separate S58 app for BMW M2 G87 / M3 G80 / M4 G82, exactly the M Power IL feature set: drift, launch, track gauges, dyno, records diary, signal discovery and read-only fault scan with Hebrew detail. Adapted for S58: model defaults M2 460hp/1775kg RWD, M3 510hp/1855kg AWD, M4 510hp/1825kg AWD, redline 7200; ONE engine computer (0x12), 6-cylinder misfires via OBD service 06 A2-A7, no S63 twin-DME/bank logic and no unverified S63 misfire DIDs. Generic OBD PIDs, EGS gearbox-temp candidate and DME oil-pressure candidates are read-only and unverified until an S58 car answers in Discovery; unanswered values show --. Hebrew RTL, full screen, read-only: writes nothing to the car, never clears faults.",
+  "description": "1.1.0 Petzael circuit sub-tab under Drift (מסלול פצאל): exact circuit outline from the owner's map (numbers only, no names), manual start/finish line, lap time + best (persisted) + 3 sectors, corner-by-corner passed/drift marks with estimated angle badges and smoke, הקפה/דריפט/אוטומטי kind choice; no GPS in the car so corners are counted in order from lateral G - labelled estimate. 1.0.3 splash logo is the owner's black M4 front photo with yellow DRL (splash only; Discovery keeps the previous front image). 1.0.2 launch car is now a black BMW M4 Competition G82 rear view (was the M8 rear), suitable for M2/M3/M4 S58. 1.0.1 drift/gauges car is now a black BMW M4 Competition G82 on the neon ring (was the M8 ring car), suitable for M2/M3/M4 S58. 1.0.0 separate S58 app for BMW M2 G87 / M3 G80 / M4 G82, exactly the M Power IL feature set: drift, launch, track gauges, dyno, records diary, signal discovery and read-only fault scan with Hebrew detail. Adapted for S58: model defaults M2 460hp/1775kg RWD, M3 510hp/1855kg AWD, M4 510hp/1825kg AWD, redline 7200; ONE engine computer (0x12), 6-cylinder misfires via OBD service 06 A2-A7, no S63 twin-DME/bank logic and no unverified S63 misfire DIDs. Generic OBD PIDs, EGS gearbox-temp candidate and DME oil-pressure candidates are read-only and unverified until an S58 car answers in Discovery; unanswered values show --. Hebrew RTL, full screen, read-only: writes nothing to the car, never clears faults.",
   "iconGlyph": "M",
   "id": "m_power_s58",
   "loggingId": "MPS8",
@@ -14,6 +14,10 @@
         [
           "BTN_DRIFT",
           "Drift"
+        ],
+        [
+          "BTN_PETZAEL",
+          "Petzael"
         ],
         [
           "BTN_LAUNCH",
@@ -699,5 +703,5 @@
   },
   "title": "M Power IL S58",
   "vendor": "custom",
-  "version": "1.0.3"
+  "version": "1.1.0"
 }
