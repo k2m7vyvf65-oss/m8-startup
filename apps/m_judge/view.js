@@ -75,6 +75,28 @@ function drawRingImage(cv, x, y, w, h) {
     return false;
 }
 
+/* Transparent M8 rear view (0.22.0, owner M-Judge-Launch.zip):
+ * rearimage.js, drawn 336x224 at x=632 y=192 per the ZIP spec. */
+let rearPic = null, rearRGBA = null;
+function drawRearImage(cv, x, y, w, h) {
+    try {
+        if (!rearRGBA) {
+            const img = require('./rearimage');
+            rearRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
+            rearRGBA.w = img.width; rearRGBA.h = img.height;
+        }
+        if (cv.picture && makePicture) {
+            if (!rearPic) rearPic = makePicture(rearRGBA.w, rearRGBA.h, () => rearRGBA);
+            cv.picture(rearPic, x, y, w, h, 0);
+            return true;
+        } else if (cv.drawPicture) {
+            cv.drawPicture(rearRGBA, rearRGBA.w, rearRGBA.h, x, y, w, h, 1, null);
+            return true;
+        }
+    } catch (e) { /* fall through */ }
+    return false;
+}
+
 /* Full gauges background (0.18.0): the owner reference render itself -
  * header, tabs, gauges, car and buttons - with demo numbers painted
  * out (gaugesbg.js). Live values + arcs are drawn over it below. */
@@ -999,40 +1021,117 @@ function drawDrift(cv, s) {
             summary.newRecord ? UI.gold : UI.dim, 'right');
     }
 }
-function launchPanel(cv, x, title, running, last, best, accent) {
-    panel(cv, x, 142, 728, 318, accent);
-    label(cv, title, x + 692, 200, 30, C.cyanSoft, 'right');
-    const main = running !== null && running !== undefined ? running : last;
-    neonText(cv, fmtTime(main), x + 364, 348, 170, '#ffffff',
-        running != null ? C.green : accent, { align: 'center', font: 'num' });
-    label(cv, 'שניות', x + 364, 392, 28, C.dim, 'center');
-    label(cv, 'שיא ' + fmtTime(best) + ' שנ׳', x + 364, 440, 30, C.gold, 'center');
-}
-
 function drawLaunch(cv, s) {
-    const l = s.launch;
-    // RTL: 0-100 panel on the right, 100-200 on the left
-    launchPanel(cv, 824, '0–100 קמ״ש', l.running0100, l.last.t0100, l.best.t0100, C.pink);
-    launchPanel(cv, 48, '100–200 קמ״ש', l.running100200, l.last.t100200, l.best.t100200, C.cyan);
-    // dark strip behind the estimate + status lines (over the skyline)
-    cv.roundRect(400, 446, 800, 56, 14, C.panel);
-    cv.strokeRoundRect(400, 446, 800, 56, 14, 2, alpha(C.purple, 0.7));
-    const status = l.running0100 != null || l.running100200 != null ? 'מודד…'
-        : l.armed ? 'דרוך - מוכן' : 'עצור כדי לדרוך 0–100';
-    neonText(cv, status, W / 2, 492, 28, l.armed ? C.green : C.dim,
-        l.armed ? C.green : C.purple, { align: 'center', font: 'bold' });
-    // average-power estimate from settings mass (0.12.0), labelled estimate
-    if (l.lastPowerHp) {
-        label(cv, 'הספק ממוצע משוער: ' + fmtThousands(l.lastPowerHp) +
-            ' כ״ס (אומדן לפי משקל ' + fmtThousands(l.massKg || 0) + ' ק״ג)',
-            W / 2, 468, 21, C.gold, 'center');
-    } else if (s.settings) {
-        label(cv, 'משקל כולל ' + fmtThousands(s.settings.totalMassKg) + ' ק״ג · ' +
-            fmtThousands(s.settings.powerHp) + ' כ״ס · ' +
-            fmtThousands(s.settings.powerPerTonne) + ' כ״ס לטון',
-            W / 2, 468, 21, C.dim, 'center');
+    // 0.22.0: owner M-Judge-Launch.zip spec on 1600x520, same chrome as
+    // gauges/drift: bg #02060B, turquoise #09DEFF, gold #FFC12C, Barlow
+    // numbers, Hebrew labels, transparent M8 rear 336x224 at x=632 y=192.
+    // 0-100 pink right, 100-200 cyan left, current speed + status centre,
+    // שיא קודם (best before the last run, logic prevBest) + הפרש below.
+    // Live timing from logic.js; missing = dash, never invented.
+    const l = s.launch || {};
+    const F = (v) => v !== null && v !== undefined && isFinite(v);
+    const pink = '#FF47C8', green = '#49F6B2', dim2 = '#A7C1D7';
+    const line = (x, y, x2, y2, c, w, a) =>
+        cv.line(x, y, x2, y2, w || 1, a === undefined ? c : alpha(c, a));
+    const poly = (pts, c, a) => cv.fill(pts, a === undefined ? c : alpha(c, a));
+    const he = (x, y, t, z, c) => uiHe(cv, x, y, t, z, c);
+    const num = (x, y, t, z, c, align) => uiNum(cv, x, y, t, z, c, align);
+
+    // header + tabs (launch active, second from right)
+    cv.fillRect(0, 0, W, H, UI.bg);
+    cv.fillRect(0, 0, W, 54, UI.head);
+    ['#0562c2', '#1b3caa', '#b31b53'].forEach((c, i) => {
+        const x = 715 + i * 75;
+        poly([[x, 0], [x + 63, 0], [x + 16, 54], [x - 47, 54]], c, 0.27);
+    });
+    uiStripes(cv, 40, 15);
+    num(158, 39, 'M8 / F93', 25, UI.white);
+    line(238, 13, 238, 41, UI.blue, 1, 0.55);
+    if (s.data && s.data.demo) num(305, 37, 'DEMO', 19, UI.cyan);
+    num(1408, 40, 'M JUDGE', 35, UI.white);
+    uiStripes(cv, 1526, 15);
+    line(0, 54, W, 54, UI.cyan, 1, 0.42);
+    const tab = W / 6;
+    ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+        if (i) line(i * tab, 65, i * tab, 88, UI.blue, 1, 0.52);
+        he((i + 0.5) * tab, 85, t, 24, i === 4 ? UI.white : UI.dim);
+    });
+    line(0, 98, W, 98, UI.cyan, 1, 0.45);
+    line(1090, 97, 1309, 97, UI.cyan, 4);
+
+    // state from live timing: running > done (a last time) > ready > idle
+    const running = F(l.running0100) ? '0-100' : F(l.running100200) ? '100-200' : null;
+    const hasLast = F(l.last && l.last.t0100) || F(l.last && l.last.t100200);
+    const speed = s.data && F(s.data.speed) ? s.data.speed : null;
+    const state = running ? 'running' : hasLast ? 'done'
+        : l.armed ? 'ready' : speed === null ? 'offline' : 'idle';
+    const states = { offline: 'אין נתונים', ready: 'מוכן למדידה',
+        idle: 'ממתין למדידה', running: 'מדידה פעילה',
+        done: 'המדידה הושלמה', invalid: 'מדידה לא תקפה' };
+    const stateCol = state === 'done' || state === 'ready' ? green
+        : state === 'running' ? UI.cyan : dim2;
+
+    // centre perspective strip + timing gate (ZIP geometry)
+    let i;
+    for (i = -10; i <= 10; i++) line(800 + i * 7, 246, 800 + i * 28, 422, '#1177BB', 1, 0.20);
+    for (i = 0; i < 10; i++) line(530, 246 + i * i * 2.1, 1070, 246 + i * i * 2.1, '#1673B6', 1, 0.22);
+    [-1, 1].forEach((sign) => {
+        const c = sign < 0 ? UI.cyan : pink;
+        for (let j = 0; j < 3; j++)
+            line(800 + sign * (82 + 14 * j), 242, 800 + sign * (222 + 22 * j), 420,
+                c, j === 0 ? 3 : 1.4, j === 0 ? 0.96 : 0.38);
+        for (let k = 0; k < 7; k++) {
+            const y = 238 + k * k * 3.8;
+            line(800 + sign * (167 + k * 8), y, 800 + sign * 253, y - 4, c, 1.6, 0.23 + 0.055 * k);
+        }
+        line(800 + sign * 294, 120, 800 + sign * 294, 497, c, 1, 0.45);
+    });
+    if (!drawRearImage(cv, 632, 192, 336, 224)) drawCarImage(cv, 632, 192, 336, 224);
+    num(814, 178, speed === null ? '–' : String(Math.round(speed)), 86, UI.white, 'right');
+    he(870, 170, 'קמ״ש', 23, dim2);
+    line(567, 443, 1033, 443, UI.blue, 1, 0.36);
+    he(800, 487, states[state], 26, stateCol);
+    for (i = 0; i < 3; i++) {
+        const offset = 178 + 17 * i;
+        [800 - offset, 800 + offset].forEach((x) => {
+            poly([[x - 7, 483], [x, 467], [x + 10, 467], [x + 3, 483]], stateCol, 1 - i * 0.31);
+        });
     }
-    footer(cv, s, 'מדידה אוטומטית מאות המהירות.');
+    // average-power estimate kept, small under the status line
+    if (l.lastPowerHp)
+        he(800, 514, 'הספק ממוצע משוער ' + fmtThousands(l.lastPowerHp) + ' כ״ס', 17, UI.gold);
+
+    const centis = (v) => F(v) && v > 0 && v < 1000 ? Math.round((v + 1e-10) * 100) : null;
+    const panel = (x, c, range, run, last, prior, active) => {
+        const now = centis(active ? run : last), best = centis(prior);
+        let diff = now === null || best === null ? null : now - best;
+        if (active || state === 'ready' || state === 'idle' || state === 'offline') diff = null;
+        // while 100-200 runs, the finished 0-100 keeps its diff (ZIP rule);
+        // a segment not started yet shows dash
+        const shown = state === 'offline' || state === 'ready' || state === 'idle'
+            ? null : now;
+        num(x - 33, 161, range, 52, UI.white);
+        he(x + 97, 158, 'קמ״ש', 23, c);
+        line(x - 178, 181, x + 178, 181, c, 1.4, 0.46);
+        line(x - 66, 181, x + 66, 181, c, 3);
+        const t = shown === null ? '–.––' : (shown / 100).toFixed(2);
+        num(x - 3, 311, t, t.length < 5 ? 156 : t.length === 5 ? 134 : 109, c);
+        he(x, 350, active ? 'שניות • במדידה' : 'שניות', 23, dim2);
+        line(x - 198, 375, x + 198, 375, UI.blue, 1, 0.4);
+        he(x + 118, 419, 'שיא קודם', 23, UI.white);
+        num(x - 123, 423, best === null ? '–' : (best / 100).toFixed(2), 40, UI.white);
+        const caption = diff === null ? 'הפרש מהשיא' : diff < 0 ? 'שיא חדש'
+            : diff === 0 ? 'שווה לשיא' : 'הפרש מהשיא';
+        const ink = diff === null ? dim2 : diff <= 0 ? green : UI.gold;
+        he(x + 104, 478, caption, 22, ink);
+        num(x - 123, 482, diff === null ? '–'
+            : (diff > 0 ? '+' : diff < 0 ? '−' : '') + (Math.abs(diff) / 100).toFixed(2), 40, ink);
+    };
+    const prev = l.prevBest || l.best || {};
+    panel(253, UI.cyan, '100–200', l.running100200, l.last && l.last.t100200,
+        prev.t100200, running === '100-200');
+    panel(1347, pink, '0–100', l.running0100, l.last && l.last.t0100,
+        prev.t0100, running === '0-100');
 }
 
 /* V8 misfire sub-page inside Gauges (0.8.0, unified from the deleted
@@ -1732,7 +1831,7 @@ function drawFaults(cv, s) {
 const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
-    const ownChrome = state.mode === 0 || (state.mode === 2 && !state.gaugesSub &&
+    const ownChrome = state.mode === 0 || state.mode === 1 || (state.mode === 2 && !state.gaugesSub &&
         !state.misfirePage && !state.livePage);
     if (!ownChrome) header(cv, state);
     DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);

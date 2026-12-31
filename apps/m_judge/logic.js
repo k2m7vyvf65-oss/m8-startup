@@ -353,6 +353,9 @@ class LaunchJudge {
         this.run100 = null;        // { t0 } timing 100-200
         this.last = { t0100: null, t100200: null };
         this.best = { t0100: null, t100200: null };
+        // best BEFORE the last finished run (0.22.0 launch screen: שיא קודם
+        // + הפרש); seeded from diary all-time by Judge, kept until next run
+        this.prevBest = { t0100: null, t100200: null };
         // power estimate from settings total mass (0.12.0): average wheel
         // power over a finished 0-100 = kinetic energy / time, in hp.
         // Ignores drag/rolling/drivetrain losses, so it reads LOW vs the
@@ -367,6 +370,7 @@ class LaunchJudge {
         return Math.round(0.5 * this.massKg * v * v / seconds / 735.5);  // W -> hp
     }
     _record(kind, seconds) {
+        this.prevBest[kind] = this.best[kind];
         this.last[kind] = seconds;
         if (this.best[kind] === null || seconds < this.best[kind]) this.best[kind] = seconds;
         return { kind, seconds };
@@ -419,6 +423,7 @@ class LaunchJudge {
             running0100: this.run0 ? Math.max(0, (now - this.run0.t0) / 1000) : null,
             running100200: this.run100 ? Math.max(0, (now - this.run100.t0) / 1000) : null,
             last: Object.assign({}, this.last), best: Object.assign({}, this.best),
+            prevBest: Object.assign({}, this.prevBest),
             massKg: this.massKg, lastPowerHp: this.lastPowerHp,
         };
     }
@@ -1190,6 +1195,11 @@ class Judge {
         this.drift = new DriftJudge();
         this.launch = new LaunchJudge();
         this.diary = new Diary(savedRecords);
+        // launch שיא קודם = all-time diary best before this session's runs
+        this.launch.best.t0100 = this.diary.allTime.best0100;
+        this.launch.best.t100200 = this.diary.allTime.best100200;
+        this.launch.prevBest.t0100 = this.diary.allTime.best0100;
+        this.launch.prevBest.t100200 = this.diary.allTime.best100200;
         this.settings = normalizeSettings(opts && opts.settings, opts && opts.model);
         this.model = this.settings.model;
         this.launch.setMass(settingsState(this.settings).totalMassKg);
