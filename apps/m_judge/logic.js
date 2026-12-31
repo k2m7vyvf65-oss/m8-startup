@@ -1,6 +1,6 @@
 'use strict';
 /**
- * logic.js - M Judge core logic, pure and testable (no kit, no car).
+ * logic.js - M Power IL core logic, pure and testable (no kit, no car).
  *
  * Seven modes for any BMW M car on iDrive 7:
  *   Drift Judge   - GTA-style drift screen, layout almost identical to

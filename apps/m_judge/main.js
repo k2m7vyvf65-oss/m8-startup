@@ -1,6 +1,6 @@
 'use strict';
 /**
- * M Judge - seven performance modes in one app for BMW M cars on iDrive 7
+ * M Power IL - seven performance modes in one app for BMW M cars on iDrive 7
  * (M2/M3/M4/M5/M8, X3 M/X4 M/X5 M/X6 M where the signals exist):
  *   1. Drift Judge   GTA6-style drift screen: estimated angle from lateral
  *                    G + speed, points x multiplier, bonuses, held-steady
@@ -1045,6 +1045,6 @@ mgu.run({
             setTimeout(() => view.preloadImage('ringimage'), 1800);
             setTimeout(() => view.preloadImage('rearimage'), 3200);
         }
-        log.info('M Judge started, model ' + model() + ', records ' + (saved ? 'loaded' : 'fresh'));
+        log.info('M Power IL started, model ' + model() + ', records ' + (saved ? 'loaded' : 'fresh'));
     },
 });

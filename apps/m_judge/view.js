@@ -1,6 +1,6 @@
 'use strict';
 /**
- * view.js - M Judge screen drawing (1600x520 logical, iDrive 7 page).
+ * view.js - M Power IL screen drawing (1600x520 logical, iDrive 7 page).
  * Pure drawing on a kit Canvas/Recorder: same code renders in the car and
  * in tools/make_preview.js on a PC. Hebrew UI (0.3.0): strings are written
  * in logical order and converted with hebrew.js visual() before drawing,
@@ -9,7 +9,7 @@
  * right-aligned, bars fill from the right. Hebrew glyphs come
  * from kit/runtime/fonts/hebrew.json (Noto Sans Hebrew Bold, baked by
  * tools/bake_hebrew_font.py); fonts.get() switches to it for any string
- * containing Hebrew. Title stays Latin neon "M JUDGE".
+ * containing Hebrew. Title stays Latin neon "M POWER IL".
  *
  * Style (0.2.0): GTA Vice City neon, like the owner's M8 startup animation -
  * sunset gradient sky, striped synthwave sun, palm + skyline silhouettes,
@@ -273,10 +273,10 @@ function header(cv, state) {
         cv.strokeRoundRect(268, 13, 72, 28, 5, 2, C.cyan);
         cv.text('DEMO', 304, 34, 19, C.cyanSoft, { align: 'center', font: 'bold', spacing: 2 });
     }
-    // right: M JUDGE + M stripes
+    // right: M POWER IL + M stripes
     const stripesW = 54;
     mStripes(cv, W - 22 - stripesW, 12, 30);
-    neonText(cv, 'M JUDGE', W - 22 - stripesW - 18, 40, 40, '#ffffff', C.cyan,
+    neonText(cv, 'M POWER IL', W - 22 - stripesW - 18, 40, 40, '#ffffff', C.cyan,
         { align: 'right', font: 'bold', spacing: 2 });
     // flat Hebrew tabs with dividers, active = cyan underline (reference)
     tabRects().forEach((r, i) => {
@@ -844,7 +844,7 @@ function drawDrift(cv, s) {
     num(158, 39, 'M8 / F93', 25, UI.white);
     line(238, 13, 238, 41, UI.blue, 1, 0.55);
     if (s.data && s.data.demo) num(305, 37, 'DEMO', 19, UI.cyan);
-    num(1408, 40, 'M JUDGE', 35, UI.white);
+    num(1392, 40, 'M POWER IL', 35, UI.white);
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
     const tab = W / 7;
@@ -1059,7 +1059,7 @@ function drawLaunch(cv, s) {
     num(158, 39, 'M8 / F93', 25, UI.white);
     line(238, 13, 238, 41, UI.blue, 1, 0.55);
     if (s.data && s.data.demo) num(305, 37, 'DEMO', 19, UI.cyan);
-    num(1408, 40, 'M JUDGE', 35, UI.white);
+    num(1392, 40, 'M POWER IL', 35, UI.white);
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
     const tab = W / 7;
@@ -1484,7 +1484,7 @@ function uiChrome(cv, s, activeFromLeft) {
     uiNum(cv, 158, 39, 'M8 / F93', 25, UI.white);
     cv.line(238, 13, 238, 41, 1, alpha(UI.blue, 0.55));
     if (s.data && s.data.demo) uiNum(cv, 305, 37, 'DEMO', 19, UI.cyan);
-    uiNum(cv, 1408, 40, 'M JUDGE', 35, UI.white);
+    uiNum(cv, 1392, 40, 'M POWER IL', 35, UI.white);
     uiStripes(cv, 1526, 15);
     cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
     const tab = W / 7;
@@ -1585,7 +1585,7 @@ function drawGauges(cv, s) {
     uiNum(cv, 158, 39, 'M8 / F93', 25, UI.white);
     cv.line(238, 13, 238, 41, 1, alpha(UI.blue, 0.55));
     if (s.data && s.data.demo) uiNum(cv, 305, 37, 'DEMO', 19, UI.cyan);
-    uiNum(cv, 1408, 40, 'M JUDGE', 35, UI.white);
+    uiNum(cv, 1392, 40, 'M POWER IL', 35, UI.white);
     uiStripes(cv, 1526, 15);
     cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
     const tabs = ['סריקת תקלות', 'גילוי', 'יומן שיאים', 'דיינו', 'שעונים', 'לאנץ׳', 'דריפט'], tab = W / 7;
@@ -2331,7 +2331,7 @@ function drawFaults(cv, s) {
     num(158, 39, 'M8 / F93', 25, UI.white);
     line(238, 13, 238, 41, UI.blue, 1, 0.55);
     if (s.data && s.data.demo) num(305, 37, 'DEMO', 19, UI.cyan);
-    num(1408, 40, 'M JUDGE', 35, UI.white);
+    num(1392, 40, 'M POWER IL', 35, UI.white);
     uiStripes(cv, 1526, 15);
     line(0, 54, W, 54, UI.cyan, 1, 0.42);
     const tab = W / 7;
@@ -2465,7 +2465,7 @@ function drawFaults(cv, s) {
 
 
 /* Splash (0.26.0 owner 00-Start): big front M8 at the right, M stripes
- * + M JUDGE at the left, model line, tap-to-open. ~1.6 s in main.js,
+ * + M POWER IL at the left, model line, tap-to-open. ~1.6 s in main.js,
  * tap / mode button skips. t = 0..1, opts = { model, demo }. */
 function drawSplash(cv, t, opts) {
     const o = typeof opts === 'string' ? { model: opts } : (opts || {});
@@ -2508,7 +2508,7 @@ function drawSplash(cv, t, opts) {
     });
     const titleK = ease((t - 0.15) / 0.4);
     if (titleK > 0) {
-        uiNum(cv, 335 + (1 - titleK) * 50, 212, 'M JUDGE', 88,
+        uiNum(cv, 335 + (1 - titleK) * 50, 212, 'M POWER IL', 88,
             alpha(UI.white, titleK), 'left');
         cv.line(110, 242, 110 + 620 * titleK, 242, 2.5, alpha(UI.cyan, 0.8 * titleK));
         const sub = !o.model || o.model === 'M8' ? 'M8 / F93 · GRAN COUPE' : o.model;
