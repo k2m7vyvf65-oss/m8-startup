@@ -29,16 +29,15 @@ const W = 1600, H = 520;
 const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'יומן', 'גילוי', 'תקלות'];
 const C = {
     // Vice City palette
-    sky: [[0, '#0d0221'], [0.34, '#2a0a4a'], [0.58, '#5c1663'], [0.78, '#a11c68'],
-        [0.92, '#d6336c'], [1, '#ff7b54']],
-    silhouette: '#150332',
-    panel: '#14042bd9',          // semi-transparent dark purple: sun glows through
-    panelSoft: '#1d0640d9',
-    text: '#ffffff', dim: '#cdbcf5', faint: '#a58fd6',
-    pink: '#ff2e88', pinkSoft: '#ff71ce', cyan: '#00e5ff', cyanSoft: '#7df9ff',
+    sky: [[0, '#05070d'], [0.5, '#04060b'], [1, '#020308']],
+    silhouette: '#05070d',
+    panel: '#050a14e6',
+    panelSoft: '#07101ee6',
+    text: '#ffffff', dim: '#b8c7dd', faint: '#6f819c',
+    pink: '#ff1f9d', pinkSoft: '#ff5fc8', cyan: '#00e5ff', cyanSoft: '#7df9ff',
     purple: '#7b2ff7', orange: '#ff9e3d', gold: '#ffd166',
     green: '#39ff88', amber: '#ffb347', red: '#ff2e63', blue: '#00c2ff',
-    mLight: '#00e5ff', mDark: '#7b2ff7', mRed: '#ff2e88',
+    mLight: '#35b6ff', mDark: '#1746a8', mRed: '#e52b3c',
 };
 
 const fmt = (v, digits) => (v === null || v === undefined || !isFinite(v) ? '--' : Number(v).toFixed(digits));
@@ -137,16 +136,21 @@ function palm(cv, x, dir, scale) {
 
 function backdrop(cv) {
     cv.gradientRect(0, 0, W, H, C.sky);
-    // a few stars in the purple part of the sky
-    for (let i = 0; i < 46; i++) {
-        const x = rnd(i * 7 + 11) * W, y = rnd(i * 7 + 12) * 190;
-        cv.circle(x, y, rnd(i * 7 + 13) > 0.8 ? 2.2 : 1.3, alpha('#ffffff', 0.35 + rnd(i * 7 + 14) * 0.5));
+    // faint perspective grid floor, like the reference render
+    for (let i = 0; i <= 24; i++) {
+        const x = i * (W / 24);
+        cv.line(x, 470, 800 + (x - 800) * 1.7, H, 1, alpha(C.cyan, 0.05));
     }
-    sun(cv);
-    skyline(cv);
-    // palms behind tabs/panels so edge tabs stay fully readable (0.8.0)
-    palm(cv, 2, 1, 1.18);
-    palm(cv, W - 2, -1, 1.18);
+    for (let i = 0; i < 5; i++) {
+        const y = 452 + i * i * 3.4;
+        cv.line(0, y, W, y, 1, alpha(C.cyan, 0.05));
+    }
+    // diagonal M slash band across the top centre (reference header)
+    [[C.mDark, 0], ['#0b3f8f', 46], [C.pink, 92]].forEach((b) => {
+        const x = 700 + b[1];
+        cv.fill([[x, 0], [x + 34, 0], [x - 14, 58], [x - 48, 58]], alpha(b[0], 0.55));
+    });
+    cv.fillRect(0, 57, W, 2, alpha(C.cyan, 0.35));
 }
 
 /* ---------------- chrome / neon helpers ---------------- */
@@ -180,54 +184,56 @@ function mStripes(cv, x, y, h) {
 function tabRects() {
     // RTL: mode 0 (דריפט) is the rightmost tab; rects stay in mode order so
     // main.js tap handling (rects[i] -> mode i) is unchanged.
-    const y = 66, h = 52, gap = 12, total = W - 96;
+    const y = 60, h = 46, gap = 0, total = W - 32;
     const w = (total - gap * (MODES.length - 1)) / MODES.length;
-    return MODES.map((name, i) => ({ name, x: W - 48 - (i + 1) * w - i * gap, y, w, h }));
+    return MODES.map((name, i) => ({ name, x: W - 16 - (i + 1) * w - i * gap, y, w, h }));
 }
 
 function header(cv, state) {
     backdrop(cv);
-    // RTL header: M stripes + title at the right, model/gear/demo at the left
-    const stripesW = 67;   // mStripes width at h=38
-    mStripes(cv, W - 48 - stripesW, 14, 38);
-    const titleRight = W - 48 - stripesW - 16;
-    neonText(cv, 'M JUDGE', titleRight, 47, 42, '#fff5fb', C.pink,
-        { align: 'right', font: 'bold', spacing: 3 });
-    const titleW = cv.textWidth ? cv.textWidth('M JUDGE', 42, { font: 'bold', spacing: 3 }) : 240;
-    neonLine(cv, titleRight - titleW, 56, titleRight, 56, C.cyan);
     const d = state.data || {};
-    const parts = [];
-    if (d.demo) parts.push('הדגמה');
-    if (d.gear !== undefined && d.gear !== null) {
-        parts.push('הילוך ' + (d.gear === 0 ? 'N/P' : d.gear < 0 ? 'R' : d.gear));
+    // left: M stripes + model / chassis + DEMO badge (reference: M8 / F93)
+    mStripes(cv, 22, 12, 30);
+    const model = state.model || 'M8';
+    const chassis = model === 'M8' ? ' / F93' : '';
+    neonText(cv, model + chassis, 108, 38, 34, '#ffffff', C.cyan,
+        { align: 'left', font: 'bold', spacing: 1 });
+    if (d.demo) {
+        cv.strokeRoundRect(268, 13, 72, 28, 5, 2, C.cyan);
+        cv.text('DEMO', 304, 34, 19, C.cyanSoft, { align: 'center', font: 'bold', spacing: 2 });
     }
-    parts.push(state.model || 'M8');
-    neonText(cv, parts.join(' · '), 48, 46, 30, d.demo ? C.amber : C.cyanSoft,
-        d.demo ? C.orange : C.cyan, { align: 'left', font: 'bold' });
-    // neon tabs, right-to-left
+    if (d.gear !== undefined && d.gear !== null) {
+        label(cv, 'הילוך ' + (d.gear === 0 ? 'N/P' : d.gear < 0 ? 'R' : d.gear),
+            560, 38, 24, C.dim, 'right');
+    }
+    // right: M JUDGE + M stripes
+    const stripesW = 54;
+    mStripes(cv, W - 22 - stripesW, 12, 30);
+    neonText(cv, 'M JUDGE', W - 22 - stripesW - 18, 40, 40, '#ffffff', C.cyan,
+        { align: 'right', font: 'bold', spacing: 2 });
+    // flat Hebrew tabs with dividers, active = cyan underline (reference)
     tabRects().forEach((r, i) => {
         const active = state.mode === i;
-        cv.roundRect(r.x, r.y, r.w, r.h, 10, active ? '#2b0650e6' : C.panelSoft);
-        if (active) cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, 8, alpha(C.pink, 0.28));
-        cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, active ? 3 : 2,
-            active ? C.pink : alpha(C.cyan, 0.45));
+        if (i > 0) cv.line(r.x + r.w, r.y + 6, r.x + r.w, r.y + r.h - 6, 1.5,
+            alpha(C.cyanSoft, 0.25));
         if (active) {
-            neonText(cv, r.name, r.x + r.w / 2, r.y + 37, 30, '#ffffff', C.pink,
+            cv.fillRect(r.x + 14, r.y + r.h - 4, r.w - 28, 4, C.cyan);
+            cv.fillRect(r.x + 14, r.y + r.h - 8, r.w - 28, 4, alpha(C.cyan, 0.30));
+            neonText(cv, r.name, r.x + r.w / 2, r.y + 33, 28, '#ffffff', C.cyan,
                 { align: 'center', font: 'bold' });
-            const uw = r.w * 0.52, ux = r.x + (r.w - uw) / 2;
-            cv.rampRect(ux, r.y + r.h - 7, uw, 5, 2, [C.orange, C.pink, C.purple, C.cyan]);
         } else {
-            cv.text(visual(r.name), r.x + r.w / 2, r.y + 37, 30, C.dim,
+            cv.text(visual(r.name), r.x + r.w / 2, r.y + 33, 28, C.dim,
                 { align: 'center', font: 'bold' });
         }
     });
+    cv.fillRect(0, 106, W, 2, alpha(C.cyan, 0.30));
 }
 
 function panel(cv, x, y, w, h, accent) {
     const col = accent || C.cyan;
-    cv.roundRect(x, y, w, h, 16, C.panel);
-    cv.strokeRoundRect(x, y, w, h, 16, 8, alpha(col, 0.20));   // neon halo
-    cv.strokeRoundRect(x, y, w, h, 16, 2.5, alpha(col, 0.85));
+    cv.roundRect(x, y, w, h, 10, C.panel);
+    cv.strokeRoundRect(x, y, w, h, 10, 6, alpha(col, 0.14));   // neon halo
+    cv.strokeRoundRect(x, y, w, h, 10, 2, alpha(col, 0.75));
 }
 function label(cv, s, x, y, size, col, align) {
     cv.text(visual(s), x, y, size || 26, col || C.cyanSoft,
@@ -249,7 +255,7 @@ function stars(cv, cx, cy, r, filled) {
             star(cv, x, cy, r, C.gold);
             star(cv, x, cy - r * 0.12, r * 0.55, '#fff3c4');
         } else {
-            star(cv, x, cy, r, '#3d1a63');
+            star(cv, x, cy, r, '#1c2c47');
         }
     }
 }
@@ -257,13 +263,13 @@ function footer(cv, state, note, hideSpeed) {
     const d = state.data || {};
     // RTL footer: note at the right, speed/rpm at the left; dark shadow
     // first because the footer sits over the skyline silhouettes
-    cv.text(visual(note || ''), W - 95, H - 17, 22, alpha('#0d0221', 0.85),
+    cv.text(visual(note || ''), W - 95, H - 17, 22, alpha('#000000', 0.85),
         { align: 'right', font: 'label' });
     cv.text(visual(note || ''), W - 96, H - 18, 22, '#e8d8ff',
         { align: 'right', font: 'label' });
     if (!hideSpeed) {
         const s = visual(fmt(d.speed, 0) + ' קמ״ש · ' + fmt(d.rpm, 0) + ' סל״ד');
-        cv.text(s, 97, H - 17, 26, alpha('#0d0221', 0.85), { align: 'left', font: 'bold' });
+        cv.text(s, 97, H - 17, 26, alpha('#000000', 0.85), { align: 'left', font: 'bold' });
         cv.text(s, 96, H - 18, 26, C.cyanSoft, { align: 'left', font: 'bold' });
     }
 }
@@ -748,22 +754,20 @@ function drawDrift(cv, s) {
     const total = dr.sessionTotal !== undefined ? dr.sessionTotal : (dr.score || 0);
     // full-bleed scene wash over the backdrop: deep blue-purple at the top
     // to a pink/orange horizon glow, like the reference (no boxed panels)
-    cv.gradientRect(0, 124, W, H - 124, [
-        [0, '#101c4ae0'], [0.45, '#2c1458d1'], [0.78, '#6d1663bf'], [1, '#c2185ba6'],
-    ]);
-    cv.fill(ellipsePts(800, 392, 430, 96, 0, Math.PI * 2, 48), alpha(C.orange, 0.13));
-    cv.fill(ellipsePts(800, 388, 330, 74, 0, Math.PI * 2, 48), alpha(C.pink, 0.16));
+    cv.fill(ellipsePts(800, 392, 430, 96, 0, Math.PI * 2, 48), alpha(C.cyan, 0.06));
+    cv.fill(ellipsePts(800, 388, 330, 74, 0, Math.PI * 2, 48), alpha(C.pink, 0.10));
     // thin column dividers, as in the reference
     [404, 1196].forEach((x) => {
         cv.line(x, 140, x, 464, 2, alpha(C.cyanSoft, 0.35));
     });
 
     /* ---- LEFT column: angle gauge, rows, history graph ---- */
-    label(cv, 'זווית - אומדן', 388, 160, 24, C.cyanSoft, 'right');
+    label(cv, 'זווית דריפט', 388, 152, 26, C.text, 'right');
+    label(cv, 'אומדן', 388, 178, 19, C.cyanSoft, 'right');
     cv.polyline(arcPts(66, 150, 11, 0, Math.PI * 2, 24), 2, alpha(C.dim, 0.8));
     cv.text('i', 66, 157, 17, C.dim, { align: 'center', font: 'bold' });
     const gx = 218, gy = 264, gr = 86;
-    cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.08, Math.PI * 1.92, 44), 12, '#1c0b3acc');
+    cv.polyline(arcPts(gx, gy, gr, Math.PI * 1.08, Math.PI * 1.92, 44), 12, '#12233dcc');
     cv.polyline(arcPts(gx, gy, gr - 13, Math.PI * 1.08, Math.PI * 1.92, 44), 2,
         alpha(C.dim, 0.5));
     const frac = Math.max(-1, Math.min(1, signed / 60));
@@ -815,7 +819,7 @@ function drawDrift(cv, s) {
     const drawSummaryCard = () => { if (!summary) return;
         // summary card like reference photo 2
         const cardX = 548, cardW = 504;
-        cv.roundRect(cardX, 128, cardW, 88, 14, '#101c4af5');
+        cv.roundRect(cardX, 128, cardW, 88, 14, '#050a14f5');
         cv.strokeRoundRect(cardX, 128, cardW, 88, 14, 2.5, alpha(C.cyanSoft, 0.75));
         const title = summary.stars >= 5 ? 'החלקה מטורפת'
             : summary.stars >= 3 ? 'החלקה חזקה'
@@ -840,7 +844,7 @@ function drawDrift(cv, s) {
         cv.rampRect(540, 198, 290, 4, 2, [C.orange, C.gold, C.pink]);
         const mult = dr.multiplier || 1;
         cv.circle(862, 166, 31, alpha(C.gold, 0.25));
-        cv.circle(862, 166, 26, '#2b0650e6');
+        cv.circle(862, 166, 26, '#050a14e6');
         cv.strokeRoundRect(836, 140, 52, 52, 26, 3, C.gold);
         neonText(cv, 'x' + mult, 862, 180, 32, C.gold, C.orange,
             { align: 'center', font: 'num' });
@@ -901,16 +905,16 @@ function drawDrift(cv, s) {
         cv.text(fmt(r[1], 0) + '°', 1228, y + 2, 26,
             r[1] >= 35 ? C.gold : C.text, { align: 'left', font: 'bold' });
         const bw = 324, f = Math.max(0, Math.min(1, r[1] / 60));
-        cv.roundRect(1228, y + 10, bw, 7, 3, '#2a1052cc');
+        cv.roundRect(1228, y + 10, bw, 7, 3, '#12233dcc');
         if (f > 0) cv.rampRect(1228 + bw - Math.max(7, bw * f), y + 10,
             Math.max(7, bw * f), 7, 3, [r[2], C.gold, C.pink], 1228, bw);
     });
-    label(cv, 'החזקה יציבה', 1552, 398, 22, C.cyanSoft, 'right');
+    label(cv, 'יציבות ' + fmt((dr.heldSteady || 0) * 100, 0) + '%', 1552, 398, 24, C.text, 'right');
     const segs = 12, filled = Math.round((dr.heldSteady || 0) * segs);
     for (let i = 0; i < segs; i++) {
         const x = 1552 - (i + 1) * 26 + 4;
         cv.roundRect(x, 408, 20, 11, 3,
-            i < filled ? (i < 3 ? C.green : C.cyan) : '#3d1a63');
+            i < filled ? (i < 3 ? C.green : C.cyan) : '#1c2c47');
     }
     label(cv, 'מיטבי ' + fmt((dr.heldBest || 0) * 100, 0) + '%', 1552, 446, 21, C.dim, 'right');
     label(cv, 'שיא נסיעה ' + fmtThousands(dr.sessionBest || 0), 1228, 446, 21, C.gold, 'left');
@@ -965,8 +969,8 @@ function gaugesRects() {
         // 0.11.1: two sub-page buttons side by side in the bottom row,
         // left of the shrunken rpm panel (RTL: rpm at the right edge,
         // then מיספיירים, then לייב דאטה)
-        misfires: { x: 976, y: 358, w: 220, h: 96 },
-        live: { x: 740, y: 358, w: 220, h: 96 },
+        misfires: { x: 812, y: 392, w: 330, h: 62 },
+        live: { x: 458, y: 392, w: 330, h: 62 },
         back: { x: 48, y: 140, w: 340, h: 64 },
     };
 }
@@ -1021,7 +1025,7 @@ LEVEL_COL.ok = '#ffffff'; LEVEL_COL.warn = C.gold; LEVEL_COL.hot = C.red; LEVEL_
 
 function gaugeBar(cv, x, y, w, frac, accent) {
     const bh = 14;
-    cv.roundRect(x, y, w, bh, 7, '#2a1052cc');
+    cv.roundRect(x, y, w, bh, 7, '#12233dcc');
     cv.strokeRoundRect(x, y, w, bh, 7, 2, alpha(C.cyan, 0.4));
     if (frac !== null && frac !== undefined && frac > 0) {
         const fw = Math.max(bh, w * Math.min(1, frac)), fx = x + w - fw;
@@ -1049,67 +1053,116 @@ function trackCell(cv, x, y, w, h, title, value, unit, level, frac, accent, valu
     if (hasBar) gaugeBar(cv, x + 20, y + h - 20, w - 20 - padR, frac, accent);
 }
 
+function arcGauge(cv, cx, cy, r, frac, accent) {
+    // semicircular neon arc with tick marks (reference side gauges)
+    cv.polyline(arcPts(cx, cy, r, Math.PI, Math.PI * 2, 48), 10, '#12233d');
+    for (let i = 0; i <= 20; i++) {
+        const a = Math.PI + i / 20 * Math.PI;
+        const long = i % 5 === 0;
+        cv.line(cx + (r - (long ? 16 : 9)) * Math.cos(a), cy + (r - (long ? 16 : 9)) * Math.sin(a),
+            cx + (r + 4) * Math.cos(a), cy + (r + 4) * Math.sin(a), long ? 3 : 2,
+            alpha(C.cyanSoft, long ? 0.9 : 0.45));
+    }
+    if (frac !== null && frac !== undefined && frac > 0) {
+        const f = Math.min(1, frac);
+        cv.polyline(arcPts(cx, cy, r, Math.PI, Math.PI + f * Math.PI, 40), 14, alpha(accent, 0.30));
+        cv.polyline(arcPts(cx, cy, r, Math.PI, Math.PI + f * Math.PI, 40), 7, accent);
+    }
+}
+function waveform(cv, x, y, w, accent, seed) {
+    // little cyan bar waveform under the side values (reference)
+    const n = 42;
+    for (let i = 0; i < n; i++) {
+        const t = i / n;
+        const h = 4 + 15 * Math.abs(Math.sin(t * 9 + seed) * Math.sin(t * 3.1 + seed * 2));
+        cv.fillRect(x + i * (w / n), y - h, w / n - 2.5, h, alpha(accent, 0.85));
+    }
+}
+function bigValue(cv, value, unit, cx, y, size, col, accent) {
+    // big italic-style number with smaller coloured unit beside it
+    const txt = value;
+    neonText(cv, txt, cx - (unit ? 34 : 0), y, size, col, accent,
+        { align: 'center', font: 'num' });
+    if (unit) {
+        const tw = cv.textWidth ? cv.textWidth(txt, size, { font: 'num' }) : size * 1.7;
+        cv.text(unit, cx - 34 + tw / 2 + 12, y, Math.round(size * 0.38),
+            accent, { align: 'left', font: 'bold' });
+    }
+}
+
 function drawGauges(cv, s) {
     if (s.gaugesSub === 'misfires' || s.misfirePage) { drawMisfirePage(cv, s); return; }
     if (s.gaugesSub === 'live' || s.livePage) { drawLive(cv, s); return; }
     const g = s.gauges || {}, lv = g.levels || {};
-    // top row RTL: exactly three big temperatures - engine oil, coolant,
-    // gearbox oil (user layout 0.5.1)
-    const temps = [
-        ['שמן מנוע', fmt(g.oil, 0), '°C', lv.oil, g.oilFrac, C.amber],
-        ['נוזל קירור', fmt(g.coolant, 0), '°C', lv.coolant, g.coolantFrac, C.blue],
-        ['שמן גיר', fmt(g.gearboxTemp, 0), '°C', lv.gearboxTemp, g.gearboxFrac, C.orange],
-    ];
-    temps.forEach((c, i) => {
-        trackCell(cv, 48 + (2 - i) * 509, 134, 485, 116, c[0], c[1], c[2], c[3], c[4], c[5], 64, 26);
-    });
-    // middle row RTL: charge air, boost, fuel rail, lambda
-    const mid = [
-        ['טמפרטורת קולר', fmt(g.chargeAir, 0), '°C', lv.chargeAir, g.chargeAirFrac, C.cyan],
-        ['גדישה', fmt(g.boostBar, 2), 'bar', lv.boostBar, null, C.pink],
-        ['לחץ דלק', fmt(g.fuelRailBar, 0), 'bar', lv.fuelRailBar, null, C.orange],
-        ['למדה', fmt(g.lambda, 2), '', lv.lambda, null, C.green],
-    ];
-    mid.forEach((c, i) => {
-        trackCell(cv, 48 + (3 - i) * 382, 258, 358, 92, c[0], c[1], c[2], c[3], c[4], c[5]);
-    });
-    // bottom row RTL (0.11.1): shrunken rpm panel at the right edge, then
-    // the two sub-page buttons side by side (מיספיירים V8, לייב דאטה),
-    // then gear, oil pressure, knock - all gauges stay, no overlaps.
-    panel(cv, 1212, 358, 340, 96, C.pink);
-    label(cv, 'סל״ד', 1500, 386, 24, C.cyanSoft, 'right');
-    if (g.redline) label(cv, 'קו אדום ' + g.redline, 1228, 384, 16, C.red, 'left');
-    neonText(cv, fmt(g.rpm, 0), 1382, 428, 52, '#ffffff',
-        g.rpm !== null && g.rpm !== undefined && g.rpm >= (g.redline || 7200) - 300 ? C.red : C.pink,
-        { align: 'center', font: 'num' });
-    gaugeBar(cv, 1232, 434, 268, g.rpmFrac, C.red);
-    if (g.redline) {
-        const rx = 1232 + 268 * (1 - g.redline / (g.redline + 800));
-        cv.fillRect(rx - 2, 426, 4, 28, C.red);
-    }
-    // prominent tap buttons into the two sub-pages, beside rpm
-    const mb = gaugesRects().misfires;
+    const colOf = (level) => LEVEL_COL[level] || C.text;
+    // column dividers (reference: boost/oil-pressure | car | gearbox/charge)
+    [408, 1192].forEach((x) => cv.line(x, 122, x, 458, 2, alpha(C.cyanSoft, 0.30)));
+
+    /* LEFT: boost arc + oil pressure */
+    label(cv, 'גדישה', 208, 148, 28, C.text, 'center');
+    arcGauge(cv, 208, 268, 104,
+        g.boostBar === null || g.boostBar === undefined ? null : g.boostBar / 2.2, C.cyan);
+    bigValue(cv, fmt(g.boostBar, 2), 'bar', 208, 268, 76, colOf(lv.boostBar), C.cyan);
+    cv.line(36, 292, 380, 292, 2, alpha(C.cyanSoft, 0.30));
+    label(cv, 'לחץ שמן', 208, 326, 28, C.text, 'center');
+    bigValue(cv, fmt(g.oilPressureBar, 1), 'bar', 208, 392, 72, colOf(lv.oilPressureBar), C.cyan);
+    waveform(cv, 48, 448, 320, C.cyan, 1.3);
+
+    /* RIGHT: gearbox-oil arc + charge-air temperature */
+    label(cv, 'שמן גיר', 1392, 148, 28, C.text, 'center');
+    arcGauge(cv, 1392, 268, 104, g.gearboxFrac, C.cyan);
+    bigValue(cv, fmt(g.gearboxTemp, 0), '°C', 1392, 268, 76, colOf(lv.gearboxTemp), C.cyan);
+    cv.line(1220, 292, 1564, 292, 2, alpha(C.cyanSoft, 0.30));
+    label(cv, 'טמפרטורת קולר', 1392, 326, 28, C.text, 'center');
+    bigValue(cv, fmt(g.chargeAir, 0), '°C', 1392, 392, 72, colOf(lv.chargeAir), C.cyan);
+    waveform(cv, 1232, 448, 320, C.cyan, 4.1);
+
+    /* CENTRE: coolant + engine oil over the car on its neon ring */
+    label(cv, 'נוזל קירור', 620, 150, 27, C.text, 'center');
+    bigValue(cv, fmt(g.coolant, 0), '°C', 620, 222, 88, colOf(lv.coolant), C.cyan);
+    label(cv, 'שמן מנוע', 980, 150, 27, C.text, 'center');
+    bigValue(cv, fmt(g.oil, 0), '°C', 980, 222, 88, colOf(lv.oil), C.amber);
+    cv.line(800, 132, 800, 210, 2, alpha(C.cyanSoft, 0.30));
+    // neon ring: cyan left half, pink right half (reference)
+    cv.polyline(ellipsePts(800, 356, 330, 62, Math.PI * 0.5, Math.PI * 1.5, 40), 6, alpha(C.cyan, 0.35));
+    cv.polyline(ellipsePts(800, 356, 330, 62, Math.PI * 0.5, Math.PI * 1.5, 40), 3, C.cyan);
+    cv.polyline(ellipsePts(800, 356, 330, 62, -Math.PI * 0.5, Math.PI * 0.5, 40), 6, alpha(C.pink, 0.35));
+    cv.polyline(ellipsePts(800, 356, 330, 62, -Math.PI * 0.5, Math.PI * 0.5, 40), 3, C.pink);
+    drawDriftCar3D(cv, 800, 300, 24, 0, 0);
+    // sub-page buttons under the car (reference)
+    const mb = gaugesRects().misfires, lb = gaugesRects().live;
     const mLevel = s.misfires && s.misfires.level;
-    const mCol = mLevel === 'hot' ? C.red : mLevel === 'warn' ? C.gold : C.green;
-    panel(cv, mb.x, mb.y, mb.w, mb.h, mCol);
-    neonText(cv, 'מיספיירים V8', mb.x + mb.w / 2, mb.y + 44, 30,
-        '#ffffff', mCol, { align: 'center', font: 'bold' });
-    label(cv, 'לחץ לפתיחה', mb.x + mb.w / 2, mb.y + 76, 20, C.dim, 'center');
-    const lb = gaugesRects().live;
-    panel(cv, lb.x, lb.y, lb.w, lb.h, C.cyan);
-    neonText(cv, 'לייב דאטה', lb.x + lb.w / 2, lb.y + 44, 32,
-        '#ffffff', C.cyan, { align: 'center', font: 'bold' });
-    label(cv, 'לחץ לפתיחה', lb.x + lb.w / 2, lb.y + 76, 20, C.dim, 'center');
-    trackCell(cv, 584, 358, 140, 96, 'הילוך',
-        g.gear === null || g.gear === undefined ? '--'
-            : g.gear === 0 ? 'N/P' : g.gear < 0 ? 'R' : String(g.gear),
-        '', null, null, C.purple, 52, 24);
-    trackCell(cv, 288, 358, 280, 96, 'לחץ שמן', fmt(g.oilPressureBar, 1), 'bar',
-        lv.oilPressureBar, null, C.amber);
-    trackCell(cv, 48, 358, 224, 96, 'נוק',
-        g.knockDeg === null || g.knockDeg === undefined ? '--' : fmt(g.knockDeg, 1), '°',
-        lv.knockDeg, null, C.purple);
-    label(cv, 'שעוני מסלול. -- = אין אות מהרכב.', 1504, 472, 22, '#e8d8ff', 'right');
+    const mCol = mLevel === 'hot' ? C.red : mLevel === 'warn' ? C.gold : C.cyan;
+    [[lb, 'לייב דאטה', C.cyan], [mb, 'מיספיירים V8', mCol]].forEach((b) => {
+        const r = b[0];
+        cv.roundRect(r.x, r.y, r.w, r.h, 10, '#04101fd9');
+        cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, 6, alpha(b[2], 0.20));
+        cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, 2.5, b[2]);
+        neonText(cv, b[1], r.x + r.w / 2 + 16, r.y + 32, 30, '#ffffff', b[2],
+            { align: 'center', font: 'bold' });
+        label(cv, 'לחץ לפתיחה', r.x + r.w / 2 + 16, r.y + 55, 18, C.dim, 'center');
+        cv.text('<', r.x + 26, r.y + 42, 40, b[2], { align: 'center', font: 'bold' });
+    });
+
+    /* BOTTOM STRIP: rpm / gear / fuel rail / lambda / knock stay visible */
+    cv.line(16, 466, 1584, 466, 2, alpha(C.cyanSoft, 0.30));
+    const strip = [
+        ['סל״ד', fmt(g.rpm, 0), '', g.rpm !== null && g.rpm !== undefined &&
+            g.rpm >= (g.redline || 7200) - 300 ? C.red : C.text],
+        ['הילוך', g.gear === null || g.gear === undefined ? '--'
+            : g.gear === 0 ? 'N/P' : g.gear < 0 ? 'R' : String(g.gear), '', C.text],
+        ['לחץ דלק', fmt(g.fuelRailBar, 0), 'bar', colOf(lv.fuelRailBar)],
+        ['למדה', fmt(g.lambda, 2), '', colOf(lv.lambda)],
+        ['נוק', g.knockDeg === null || g.knockDeg === undefined ? '--' : fmt(g.knockDeg, 1),
+            '°', colOf(lv.knockDeg)],
+    ];
+    strip.forEach((c, i) => {
+        const cx = 16 + (4 - i) * 314 + 157;   // RTL: rpm at the right
+        if (i > 0) cv.line(cx + 157, 474, cx + 157, 510, 1.5, alpha(C.cyanSoft, 0.22));
+        label(cv, c[0], cx, 488, 19, C.dim, 'center');
+        neonText(cv, c[1] + (c[2] ? ' ' + c[2] : ''), cx, 514, 32, c[3], C.cyan,
+            { align: 'center', font: 'bold' });
+    });
 }
 
 /* Live Data (0.11.0, sub-page inside Gauges since 0.11.1): full live table of every readable signal, grouped
@@ -1135,7 +1188,7 @@ function liveRects() {
     };
 }
 function liveButton(cv, r, text, accent, active) {
-    cv.roundRect(r.x, r.y, r.w, r.h, 10, active ? '#2b0650e6' : C.panelSoft);
+    cv.roundRect(r.x, r.y, r.w, r.h, 10, active ? '#0a1830e6' : C.panelSoft);
     cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, active ? 3 : 2,
         active ? accent : alpha(accent, 0.55));
     if (active) {
@@ -1300,7 +1353,7 @@ function drawDiary(cv, s) {
     const st = s.settings || {};
     panel(cv, 48, 414, 1504, 50, C.purple);
     const open = settingsRects().open;
-    cv.roundRect(open.x, open.y, open.w, open.h, 12, '#2b0650e6');
+    cv.roundRect(open.x, open.y, open.w, open.h, 12, '#0a1830e6');
     cv.strokeRoundRect(open.x, open.y, open.w, open.h, 12, 2.5, alpha(C.pink, 0.85));
     neonText(cv, 'הגדרות', open.x + open.w / 2, open.y + 35, 28,
         '#ffffff', C.pink, { align: 'center', font: 'bold' });
@@ -1344,7 +1397,7 @@ function drawDiscovery(cv, s) {
         '#ffffff', running ? C.red : C.green, { align: 'center', font: 'bold' });
     // progress bar under the title, filling from the right (RTL)
     const bx = 380, bw = 1124, by = 222, bh = 16;
-    cv.roundRect(bx, by, bw, bh, 8, '#2a1052cc');
+    cv.roundRect(bx, by, bw, bh, 8, '#12233dcc');
     cv.strokeRoundRect(bx, by, bw, bh, 8, 2, alpha(C.cyan, 0.4));
     const frac = Math.max(0, Math.min(1, d.progress || 0));
     if (frac > 0) {
@@ -1406,7 +1459,7 @@ function drawFaults(cv, s) {
         rects.button.y + 43, 30, '#ffffff', running ? C.red : C.green,
         { align: 'center', font: 'bold' });
     const bx = 380, bw = 1124, by = 222, bh = 16;
-    cv.roundRect(bx, by, bw, bh, 8, '#2a1052cc');
+    cv.roundRect(bx, by, bw, bh, 8, '#12233dcc');
     cv.strokeRoundRect(bx, by, bw, bh, 8, 2, alpha(C.cyan, 0.4));
     const frac = Math.max(0, Math.min(1, f.progress || 0));
     if (frac > 0) {
