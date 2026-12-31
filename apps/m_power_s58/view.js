@@ -2432,7 +2432,7 @@ function drawFaultDetail(cv, s, f, list, page) {
         cv.roundRect(rect.x, rect.y, rect.w, rect.h, 12, on ? '#0A2233' : '#081422');
         cv.strokeRoundRect(rect.x, rect.y, rect.w, rect.h, 12, on ? 2.5 : 1,
             on ? UI.cyan : '#19384F');
-        uiNum(cv, rect.x + 28, rect.y + 40, r.code || r.raw || '–', 36, UI.white, 'left');
+        uiNum(cv, rect.x + 28, rect.y + 40, r.raw || r.code || '–', 36, UI.white, 'left');
         uiNum(cv, rect.x + 28, rect.y + 62, String(r.name || '').split(' ')[0] || '–', 19, dim2, 'left');
         uiHe(cv, rect.x + rect.w - 42, rect.y + 44, r.statusHe || '', 23, accent, 'right');
         cv.circle(rect.x + rect.w - 24, rect.y + 36, 9, accent);
@@ -2451,8 +2451,9 @@ function drawFaultDetail(cv, s, f, list, page) {
     cv.roundRect(card.x, card.y, card.w, card.h, 16, '#07111D');
     cv.strokeRoundRect(card.x, card.y, card.w, card.h, 16, 1.6, alpha(UI.cyan, 0.55));
     cv.fillRect(card.x + 18, card.y, card.w - 36, 3, UI.cyan);
-    uiNum(cv, card.x + 38, card.y + 62, d.code, 58, UI.gold, 'left');
-    uiNum(cv, card.x + 38, card.y + 96, d.raw + '  ECU ' + d.ecu, 21, dim2, 'left');
+    uiHe(cv, card.x + 38, card.y + 40, 'קוד תקלה', 21, dim2, 'left');
+    uiNum(cv, card.x + 38, card.y + 96, d.displayCode || d.raw, 58, UI.gold, 'left');
+    uiNum(cv, card.x + 38, card.y + 128, (d.code && d.code !== d.raw ? d.code + '  ' : '') + 'ECU ' + d.ecu, 21, dim2, 'left');
     uiHe(cv, card.x + card.w - 40, card.y + 56, 'פירוט תקלה', 36, UI.cyan, 'right');
     const pill = { x: card.x + card.w - 240, y: card.y + 76, w: 200, h: 44 };
     cv.roundRect(pill.x, pill.y, pill.w, pill.h, 22,
@@ -2462,7 +2463,7 @@ function drawFaultDetail(cv, s, f, list, page) {
     const unitLine = 'מחשב ' + d.unitCode + (d.unitHe ? ' · ' + d.unitHe : '');
     uiHe(cv, card.x + card.w - 40, card.y + 156, unitLine, 28, UI.white, 'right');
     cv.line(card.x + 40, card.y + 176, card.x + card.w - 40, card.y + 176, 1, alpha(UI.blue, 0.3));
-    uiHe(cv, card.x + card.w - 40, card.y + 210, 'הסבר', 23, UI.cyan, 'right');
+    uiHe(cv, card.x + card.w - 40, card.y + 210, d.title || 'הסבר', 27, UI.cyan, 'right');
     wrapHe(d.explanation, 56, 2).forEach((ln, i) =>
         uiHe(cv, card.x + card.w - 40, card.y + 246 + i * 36, ln, 27, UI.white, 'right'));
     uiHe(cv, card.x + card.w - 40, card.y + 332, 'חומרה: ' + d.severity, 25, UI.gold, 'right');
@@ -2590,7 +2591,7 @@ function drawFaults(cv, s) {
     he(1459, 205, 'קוד תקלה', 19, dim2);
     he(1213, 205, 'יחידת בקרה', 19, dim2);
     field(991, 205, 'ECU', 19, 5, dim2);
-    he(800, 205, 'קוד גולמי', 19, dim2);
+    he(800, 205, 'פירוט', 19, dim2);
     he(551, 205, 'סטטוס', 19, dim2);
     const unitNames = { DME: 'מנוע', EGS: 'תיבת הילוכים', DSC: 'בקרת יציבות' };
     const pageList = list.slice(page * FAULTS_PER_PAGE, page * FAULTS_PER_PAGE + FAULTS_PER_PAGE);
@@ -2599,12 +2600,12 @@ function drawFaults(cv, s) {
             const y = 218 + i * 59, idx = kind(r), accent = cols[idx];
             cv.roundRect(426, y, 1140, 54, 6, i % 2 ? '#091320' : '#0B1B2A');
             cv.roundRect(1562, y + 5, 4, 44, 2, accent);
-            field(1459, y + 37, r.code, 30, 9, UI.white);
+            field(1459, y + 37, r.raw || r.code, 30, 9, UI.white);
             const unitCode = String(r.name || '').split(' ')[0] || '';
             field(1141, y + 35, unitCode, 24, 6, UI.blue);
             he(1267, y + 34, unitNames[unitCode] || '', 19, UI.white);
             field(991, y + 36, ('0' + (r.ecu || 0).toString(16).toUpperCase()).slice(-2), 24, 6, UI.white);
-            field(800, y + 36, r.raw, 24, 10, UI.white);
+            he(800, y + 36, (faultDetail(r).title || '').slice(0, 34), 20, dim2);
             cv.roundRect(480, y + 9, 142, 36, 7,
                 ['#361923', '#0E2942', '#352913', '#1B2835'][idx]);
             he(551, y + 34, r.statusHe || labels[idx], 20, accent);
