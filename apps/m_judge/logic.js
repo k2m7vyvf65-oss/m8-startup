@@ -78,18 +78,18 @@ const DRIVES = ['awd', 'rwd'];
  * Slots: [top-left, top-right, left arc, left lower, right arc, right
  * lower] - defaults are the reference layout. Persisted in settings. */
 const GAUGE_SIGNALS = [
-    { key: 'coolant', label: 'נוזל קירור', digits: 0, unit: '°C', lo: 50, hi: 130 },
     { key: 'oil', label: 'שמן מנוע', digits: 0, unit: '°C', lo: 50, hi: 150 },
+    { key: 'coolant', label: 'נוזל קירור', digits: 0, unit: '°C', lo: 50, hi: 130 },
     { key: 'boostBar', label: 'גדישה', digits: 2, unit: 'bar', lo: 0, hi: 2.2 },
-    { key: 'oilPressureBar', label: 'לחץ שמן', digits: 1, unit: 'bar', lo: 0, hi: 6 },
     { key: 'gearboxTemp', label: 'שמן גיר', digits: 0, unit: '°C', lo: 50, hi: 140 },
+    { key: 'oilPressureBar', label: 'לחץ שמן', digits: 1, unit: 'bar', lo: 0, hi: 6 },
     { key: 'chargeAir', label: 'טמפרטורת קולר', digits: 0, unit: '°C', lo: 0, hi: 80 },
-    { key: 'fuelRailBar', label: 'לחץ דלק', digits: 0, unit: 'bar', lo: 0, hi: 250 },
-    { key: 'lambda', label: 'למדה', digits: 2, unit: '', lo: 0.7, hi: 1.1 },
-    { key: 'knockDeg', label: 'נוק', digits: 1, unit: '°', lo: 0, hi: 10 },
     { key: 'rpm', label: 'סל״ד', digits: 0, unit: '', lo: 0, hi: 8000 },
-    { key: 'speed', label: 'מהירות', digits: 0, unit: 'קמ״ש', lo: 0, hi: 300 },
+    { key: 'fuelRailBar', label: 'לחץ דלק', digits: 0, unit: 'bar', lo: 0, hi: 250 },
+    { key: 'lambda', label: 'למבדה', digits: 2, unit: '', lo: 0.7, hi: 1.1 },
     { key: 'torque', label: 'מומנט', digits: 0, unit: 'Nm', lo: 0, hi: 1000 },
+    { key: 'speed', label: 'מהירות', digits: 0, unit: 'קמ״ש', lo: 0, hi: 300 },
+    { key: 'voltage', label: 'מתח מחשב', digits: 1, unit: 'V', lo: 10, hi: 16 },
 ];
 const DEFAULT_GAUGE_SLOTS = ['coolant', 'oil', 'boostBar', 'oilPressureBar', 'gearboxTemp', 'chargeAir'];
 function gaugeSignal(key) {
@@ -98,9 +98,12 @@ function gaugeSignal(key) {
     return GAUGE_SIGNALS[0];
 }
 function normalizeGaugeSlots(saved) {
+    // null = empty slot (removed on the בחירת מדדים page, 0.26.0);
+    // unknown keys fall back to that slot's default signal.
     const arr = Array.isArray(saved) ? saved : [];
     return DEFAULT_GAUGE_SLOTS.map((dflt, i) =>
-        GAUGE_SIGNALS.some((g) => g.key === arr[i]) ? arr[i] : dflt);
+        arr[i] === null ? null
+            : GAUGE_SIGNALS.some((g) => g.key === arr[i]) ? arr[i] : dflt);
 }
 /** Tap on gauge slot i: cycle to the next signal. New settings object. */
 function cycleGaugeSlot(settings, slot) {
@@ -111,6 +114,22 @@ function cycleGaugeSlot(settings, slot) {
     return cur;
 }
 
+/** בחירת מדדים (0.26.0): tap a metric to add/remove it from the gauges.
+ * Selected = the (up to 6) gauge slots; removing leaves an empty slot,
+ * adding fills the first empty slot, adding when full is a no-op.
+ * New settings object; unknown key = unchanged. */
+function toggleGaugeSignal(settings, key) {
+    const cur = normalizeSettings(settings);
+    if (!GAUGE_SIGNALS.some((g) => g.key === key)) return cur;
+    if (cur.gaugeSlots.indexOf(key) >= 0) {
+        cur.gaugeSlots = cur.gaugeSlots.map((k) => (k === key ? null : k));
+    } else {
+        const empty = cur.gaugeSlots.indexOf(null);
+        if (empty >= 0) cur.gaugeSlots[empty] = key;
+    }
+    return cur;
+}
+
 function defaultSettings(model) {
     const name = MODEL_SPECS[model] ? model : 'M8';
     const spec = MODEL_SPECS[name];
@@ -118,6 +137,9 @@ function defaultSettings(model) {
         model: name, weightKg: spec.weightKg, driverFuelKg: 100,
         powerHp: spec.powerHp, redline: spec.redline, drive: spec.drive,
         gaugeSlots: DEFAULT_GAUGE_SLOTS.slice(),
+        // profile units (0.26.0, owner 11-Profile): display conversion in
+        // view.js for gauges/live/journal; language is Hebrew-only for now
+        speedUnit: 'kmh', pressureUnit: 'bar', tempUnit: 'c', language: 'he',
     };
 }
 
@@ -130,6 +152,10 @@ function normalizeSettings(saved, fallbackModel) {
         if (v !== null) out[key] = clamp(Math.round(v / lim.step) * lim.step, lim.min, lim.max);
     });
     if (DRIVES.indexOf(s.drive) >= 0) out.drive = s.drive;
+    if (s.speedUnit === 'kmh' || s.speedUnit === 'mph') out.speedUnit = s.speedUnit;
+    if (s.pressureUnit === 'bar' || s.pressureUnit === 'psi') out.pressureUnit = s.pressureUnit;
+    if (s.tempUnit === 'c' || s.tempUnit === 'f') out.tempUnit = s.tempUnit;
+    out.language = 'he';
     out.gaugeSlots = normalizeGaugeSlots(s.gaugeSlots);
     return out;
 }
@@ -147,12 +173,19 @@ function adjustSetting(settings, key, dir) {
         const out = defaultSettings(next);
         out.driverFuelKg = cur.driverFuelKg;
         out.gaugeSlots = cur.gaugeSlots;
+        out.speedUnit = cur.speedUnit;
+        out.pressureUnit = cur.pressureUnit;
+        out.tempUnit = cur.tempUnit;
         return out;
     }
     if (key === 'drive') {
         cur.drive = cur.drive === 'awd' ? 'rwd' : 'awd';
         return cur;
     }
+    if (key === 'speedUnit') { cur.speedUnit = cur.speedUnit === 'kmh' ? 'mph' : 'kmh'; return cur; }
+    if (key === 'pressureUnit') { cur.pressureUnit = cur.pressureUnit === 'bar' ? 'psi' : 'bar'; return cur; }
+    if (key === 'tempUnit') { cur.tempUnit = cur.tempUnit === 'c' ? 'f' : 'c'; return cur; }
+    if (key === 'language') return cur;   // Hebrew only for now
     const lim = SETTING_LIMITS[key];
     if (lim) cur[key] = clamp(cur[key] + d * lim.step, lim.min, lim.max);
     return cur;
@@ -569,6 +602,7 @@ const TRACK_PIDS = {
         { ecu: 0x12, obd: '34', bytes: 2, factor: 2 / 65536, offset: 0, min: 0.5, max: 1.6 },
         { ecu: 0x12, obd: '44', bytes: 2, factor: 2 / 65536, offset: 0, min: 0.5, max: 1.6 },
     ],
+    voltage: [{ ecu: 0x12, obd: '42', bytes: 2, factor: 0.001, offset: 0, min: 6, max: 18 }],
     gearboxTemp: [],   // EGS 0x18: no justified DID candidate yet
     oilPressureBar: [], // no standard PID, no justified DID candidate yet
     knockDeg: [],       // knock correction: no standard PID / known DID yet
@@ -634,7 +668,7 @@ function demoTrackData(d) {
         oilPressureBar: Math.round((1.6 + load * 3.4) * 10) / 10,
         fuelRailBar: Math.round(120 + load * 90),
         lambda: load > 0.35 ? 0.84 : 1.0,
-        knockDeg: 0,
+        knockDeg: 0, voltage: 14.2,
     };
 }
 
@@ -653,6 +687,7 @@ function gaugeState(d, model, diag, settings) {
         oil: num(d.oil), coolant: num(d.coolant),
         chargeAir: num(diag.chargeAir), gearboxTemp: num(diag.gearboxTemp),
         boostBar: num(diag.boostBar), oilPressureBar: num(diag.oilPressureBar),
+        voltage: num(diag.voltage),
         fuelRailBar: num(diag.fuelRailBar), lambda: num(diag.lambda),
         knockDeg: num(diag.knockDeg),
     };
@@ -973,7 +1008,7 @@ const LIVE_GROUPS = [
     ['all', 'הכל'], ['engine', 'מנוע'], ['drive', 'נהיגה'],
     ['temps', 'טמפרטורות'], ['fuel', 'דלק ואוויר'],
 ];
-const LIVE_PER_PAGE = 18;
+const LIVE_PER_PAGE = 15;   // 3 columns x 5 cards (0.26.0 owner 07-Live)
 
 // key, Hebrew name, unit, digits, group, source, PID (hex string or null)
 const LIVE_SIGNALS = [
@@ -1142,8 +1177,9 @@ class LiveData {
     update(key, v, t) {
         const val = num(v);
         if (!LIVE_BY_KEY[key] || val === null) return;
-        const e = this.values[key] || (this.values[key] = { v: val, t, min: val, max: val });
+        const e = this.values[key] || (this.values[key] = { v: val, t, min: val, max: val, hist: [] });
         e.v = val; e.t = t;
+        e.hist.push(val); if (e.hist.length > 24) e.hist.shift();
         if (val < e.min) e.min = val;
         if (val > e.max) e.max = val;
     }
@@ -1175,6 +1211,7 @@ class LiveData {
                 group: s.group, source: s.source, pid: s.pid,
                 note: s.source === 'pid' ? 'PID ' + s.pid : LIVE_SOURCE_NOTE[s.source],
                 value: e ? e.v : null,
+                history: e ? e.hist.slice() : [],
                 min: e ? e.min : null, max: e ? e.max : null,
                 age: e ? Math.max(0, (now - e.t) / 1000) : null,
             };
@@ -1291,7 +1328,7 @@ class Judge {
 module.exports = {
     MODELS, MODEL_NAMES, MODEL_SPECS, SETTING_LIMITS,
     defaultSettings, normalizeSettings, adjustSetting, settingsState,
-    GAUGE_SIGNALS, DEFAULT_GAUGE_SLOTS, gaugeSignal, normalizeGaugeSlots, cycleGaugeSlot,
+    GAUGE_SIGNALS, DEFAULT_GAUGE_SLOTS, gaugeSignal, normalizeGaugeSlots, cycleGaugeSlot, toggleGaugeSignal,
     STAR_AT, starsFor, DriftJudge, LaunchJudge,
     DRIFT_BONUSES, estimateDriftAngle, estimateYawRate,
     MISFIRE_MIDS, MISFIRE_TID, misfireCountFromRecords, misfireLevel,

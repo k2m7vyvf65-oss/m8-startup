@@ -40,7 +40,7 @@ const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults,
-    LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage, cycleGaugeSlot } = require('./logic');
+    LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage, cycleGaugeSlot, toggleGaugeSignal } = require('./logic');
 const { Diag } = require('./kit/diag');
 const { ECU } = require('./kit/ecus');
 const { ReadOnlyDiag } = require('./kit/readonly-diag');
@@ -131,6 +131,9 @@ mgu.run({
                 const next = defaultSettings(value);
                 next.driverFuelKg = judge.settings.driverFuelKg;
                 next.gaugeSlots = judge.settings.gaugeSlots;
+                next.speedUnit = judge.settings.speedUnit;
+                next.pressureUnit = judge.settings.pressureUnit;
+                next.tempUnit = judge.settings.tempUnit;
                 applySettings(next, true);
             } else {
                 const next = Object.assign({}, judge.settings);
@@ -144,7 +147,7 @@ mgu.run({
         // Gauges; any tap / mode button skips it - never delays use.
         const splashT0 = Date.now();
         let splashDone = false;
-        let gaugesSub = null; // Gauges sub-page: null | 'misfires' | 'live'
+        let gaugesSub = null; // Gauges sub-page: null | 'misfires' | 'live' | 'selection' (0.26.0)
         let diarySub = null;  // Diary sub-page: null | 'settings' (0.12.0)
         const liveUi = { group: 'all', page: 0 }; // Live Data filter/page
         let latest = judge.snapshot(Date.now());
@@ -173,7 +176,7 @@ mgu.run({
         const diagVals = {};       // PID key -> { v, t }
         const misfireVals = [null, null, null, null, null, null, null, null]; // cyl -> { v, t }
         let diagLink = null, diagReader = null, diagTimer = null, diagIdx = 0, diagGen = 0, diagBusy = false;
-        const DIAG_KEYS = ['chargeAir', 'mapKpa', 'baroKpa', 'fuelRailBar', 'lambda'];
+        const DIAG_KEYS = ['chargeAir', 'mapKpa', 'baroKpa', 'fuelRailBar', 'lambda', 'voltage'];
         const freshDiag = () => {
             const now = Date.now(), out = {};
             Object.keys(diagVals).forEach((k) => {
@@ -456,9 +459,11 @@ mgu.run({
             const demo = !!(latest.data && latest.data.demo);
             if (demo) {
                 const steps = ['מחפש יחידות…', 'קורא תקלות ממחשב מנוע…', 'קורא תקלות מגיר…'];
+                faults.totalUnits = 18; faults.scanned = 0;
                 for (let i = 0; i < steps.length; i++) {
                     if (!scanAlive(gen, faults)) return;
                     faults.step = steps[i]; faults.progress = (i + 1) / steps.length;
+                    faults.scanned = Math.round(faults.progress * 18);
                     await sleep(450);
                 }
                 faults.list = demoFaults();
@@ -545,6 +550,8 @@ mgu.run({
                 setGaugesSub(gaugesSub === 'misfires' ? null : 'misfires')));
             ui.onClick('BTN_LIVE', guard('liveButton', () =>
                 setGaugesSub(gaugesSub === 'live' ? null : 'live')));
+            ui.onClick('BTN_SELECTION', guard('selectionButton', () =>
+                setGaugesSub(gaugesSub === 'selection' ? null : 'selection')));
             ui.onClick('BTN_LIVE_FREEZE', guard('liveFreezeButton', () => {
                 judge.liveData.setFrozen(!judge.liveData.frozen, Date.now());
             }));
@@ -578,8 +585,21 @@ mgu.run({
                 if (mode === 2 && !gaugesSub && inRect(view.gaugesRects().live)) {
                     setGaugesSub('live'); return;
                 }
+                if (mode === 2 && !gaugesSub && inRect(view.gaugesRects().selection)) {
+                    setGaugesSub('selection'); return;
+                }
                 if (mode === 2 && gaugesSub === 'misfires' && inRect(view.gaugesRects().back)) {
                     setGaugesSub(null); return;
+                }
+                if (mode === 2 && gaugesSub === 'selection') {
+                    const sr = view.selectionRects();
+                    if (inRect(sr.back)) { setGaugesSub(null); return; }
+                    for (const card of sr.cards) {
+                        if (inRect(card)) {
+                            applySettings(toggleGaugeSignal(judge.settings, card.key), false);
+                            return;
+                        }
+                    }
                 }
                 if (mode === 2 && gaugesSub === 'live') {
                     const lr = view.liveRects();
@@ -622,6 +642,7 @@ mgu.run({
                 if (mode === 4 && inRect(view.discoveryRects().button)) { runDiscovery(); return; }
                 if (mode === 5) {
                     const fr = view.faultsRects();
+                    if (faults.phase === 'running' && inRect(fr.scanStop)) { runFaults(); return; }
                     if (inRect(fr.button)) { runFaults(); return; }
                     const pages = Math.max(1, Math.ceil(faults.list.length / view.FAULTS_PER_PAGE));
                     if (inRect(fr.next)) { faults.page = Math.min(pages - 1, faults.page + 1); return; }
@@ -637,7 +658,7 @@ mgu.run({
             const cv = ctx.canvas(W, H);
             const splashT = (Date.now() - splashT0) / 1600;
             if (!splashDone && splashT < 1) {
-                view.drawSplash(cv, splashT);
+                view.drawSplash(cv, splashT, { model: model(), demo: !!(latest.data && latest.data.demo) });
                 return ui.image('MAIN_GFX', cv);
             }
             splashDone = true;

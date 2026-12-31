@@ -24,7 +24,7 @@
  * polyline, fill, text, textWidth. Node 8 compatible.
  */
 const { visual, hasHebrew } = require('./hebrew');
-const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots } = require('./logic');
+const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots, GAUGE_SIGNALS } = require('./logic');
 const W = 1600, H = 520;
 /* Photoreal car picture (0.15.0): cropped from the owner reference render,
  * embedded in carimage.js (premultiplied RGBA, zlib+base64, lazy inflate).
@@ -91,6 +91,28 @@ function drawRearImage(cv, x, y, w, h) {
             return true;
         } else if (cv.drawPicture) {
             cv.drawPicture(rearRGBA, rearRGBA.w, rearRGBA.h, x, y, w, h, 1, null);
+            return true;
+        }
+    } catch (e) { /* fall through */ }
+    return false;
+}
+
+/* Transparent M8 front view (0.26.0, owner 00-Start): frontimage.js,
+ * silhouette-masked crop, premultiplied, lazy inflate like ring/rear. */
+let frontPic = null, frontRGBA = null;
+function drawFrontImage(cv, x, y, w, h) {
+    try {
+        if (!frontRGBA) {
+            const img = require('./frontimage');
+            frontRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
+            frontRGBA.w = img.width; frontRGBA.h = img.height;
+        }
+        if (cv.picture && makePicture) {
+            if (!frontPic) frontPic = makePicture(frontRGBA.w, frontRGBA.h, () => frontRGBA);
+            cv.picture(frontPic, x, y, w, h, 0);
+            return true;
+        } else if (cv.drawPicture) {
+            cv.drawPicture(frontRGBA, frontRGBA.w, frontRGBA.h, x, y, w, h, 1, null);
             return true;
         }
     } catch (e) { /* fall through */ }
@@ -1202,12 +1224,12 @@ function drawLaunch(cv, s) {
  * bank 2 may stay --). */
 function gaugesRects() {
     return {
-        // 0.11.1: two sub-page buttons side by side in the bottom row,
-        // left of the shrunken rpm panel (RTL: rpm at the right edge,
-        // then מיספיירים, then לייב דאטה)
-        misfires: { x: 814, y: 430, w: 312, h: 76 },
-        live: { x: 474, y: 430, w: 312, h: 76 },
-        // 0.24.0 selectable gauge slots (tap cycles the signal)
+        // 0.26.0: three sub-page buttons in the bottom row (RTL:
+        // מיספיירים right, לייב דאטה centre, בחירת מדדים left)
+        misfires: { x: 940, y: 430, w: 256, h: 76 },
+        live: { x: 672, y: 430, w: 256, h: 76 },
+        selection: { x: 404, y: 430, w: 256, h: 76 },
+        // selectable gauge slots (tap cycles the signal)
         slots: [
             { x: 408, y: 100, w: 384, h: 122 },   // top-left
             { x: 808, y: 100, w: 384, h: 122 },   // top-right
@@ -1216,48 +1238,79 @@ function gaugesRects() {
             { x: 1216, y: 100, w: 372, h: 204 },  // right arc
             { x: 1216, y: 306, w: 372, h: 158 },  // right lower
         ],
-        back: { x: 48, y: 140, w: 340, h: 64 },
+        back: { x: 24, y: 112, w: 300, h: 48 },
     };
 }
-function misfireCell(cv, x, y, w, h, cell) {
-    const col = cell.level === 'hot' ? C.red : cell.level === 'warn' ? C.gold
-        : cell.level === 'ok' ? C.green : C.faint;
-    panel(cv, x, y, w, h, col);
-    label(cv, 'צילינדר ' + cell.cyl, x + w - 16, y + 30, 22, C.cyanSoft, 'right');
-    neonText(cv, cell.count === null ? '--' : String(cell.count),
-        x + w / 2, y + h - 14, 56, col, col, { align: 'center', font: 'num' });
+
+/* Shared sub-page chrome helpers (0.26.0 owner screens): title at the
+ * right with a dim subtitle, back button at the left. */
+function backButton(cv, r, text) {
+    cv.roundRect(r.x, r.y, r.w, r.h, 10, '#03162A');
+    cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, 2, UI.cyan);
+    cv.polyline([[r.x + 34, r.y + r.h / 2 - 9], [r.x + 22, r.y + r.h / 2],
+        [r.x + 34, r.y + r.h / 2 + 9]], 3.5, UI.cyan);
+    uiHe(cv, r.x + r.w / 2 + 14, r.y + r.h / 2 + 10, text, 25, UI.white);
+}
+function subTitle(cv, title, subtitle) {
+    uiHe(cv, 1576, 142, title, 34, UI.white, 'right');
+    if (subtitle) {
+        const tw = cv.textWidth ? cv.textWidth(visual(title), 34, { font: 'bold' }) : 220;
+        uiHe(cv, 1576 - tw - 34, 140, subtitle, 20, '#A7C1D7', 'right');
+    }
+}
+/* Display-unit conversion (0.26.0 profile): raw values stay metric in
+ * logic; only the drawn number/unit change. */
+function convUnit(v, unit, digits, st) {
+    st = st || {};
+    if (v === null || v === undefined || !isFinite(v)) return { v: v, unit: unit, digits: digits };
+    if (unit === '°C' && st.tempUnit === 'f')
+        return { v: v * 9 / 5 + 32, unit: '°F', digits: 0 };
+    if (unit === 'bar' && st.pressureUnit === 'psi') {
+        const psi = v * 14.5038;
+        return { v: psi, unit: 'psi', digits: psi >= 100 ? 0 : 1 };
+    }
+    if (unit === 'קמ״ש' && st.speedUnit === 'mph')
+        return { v: v * 0.621371, unit: 'mph', digits: 0 };
+    return { v: v, unit: unit, digits: digits };
 }
 
+/* Misfires (0.26.0 owner 08-Misfires): 8 cylinder cards in one row,
+ * bank 1 right (cyl 1-4), bank 2 left (5-8), total at the bottom.
+ * Green 0, gold 1-9, red >=10, missing = dash. Primary DME only -
+ * the footnote says so (twin-DME bank 2 may stay --). */
 function drawMisfirePage(cv, s) {
     const m = s.misfires || { cells: [], total: null, known: 0, partial: false, level: 'missing' };
     const cells = m.cells && m.cells.length === 8 ? m.cells
         : [1, 2, 3, 4, 5, 6, 7, 8].map((cyl) => ({ cyl, count: null, level: 'missing' }));
-    const accent = m.level === 'hot' ? C.red : m.level === 'warn' ? C.gold : C.purple;
-    panel(cv, 48, 138, 1504, 332, accent);
-    label(cv, 'מיספיירים V8', 1504, 186, 34, C.cyanSoft, 'right');
-    label(cv, 'מחזור נהיגה זה', 1504, 218, 22, C.dim, 'right');
-    // back button top-left, obvious tap target
-    const back = gaugesRects().back;
-    panel(cv, back.x, back.y, back.w, back.h, C.green);
-    neonText(cv, 'חזרה לשעונים', back.x + back.w / 2, back.y + 43, 30,
-        '#ffffff', C.green, { align: 'center', font: 'bold' });
-    // total big, left of the title block
-    label(cv, 'סה״כ', 760, 172, 22, C.dim, 'center');
-    neonText(cv, m.total === null || m.total === undefined ? '--' : String(m.total),
-        760, 232, 72, accent === C.purple ? C.text : accent, accent,
-        { align: 'center', font: 'num' });
-    // two bank rows, RTL: cylinder 1 top-right, cylinder 8 bottom-left
-    [0, 1].forEach((bank) => {
-        const y = bank === 0 ? 248 : 352;
-        label(cv, bank === 0 ? 'בנק 1' : 'בנק 2', 1504, y + 4, 20, C.faint, 'right');
-        for (let i = 0; i < 4; i++) {
-            const cell = cells[bank * 4 + i];
-            misfireCell(cv, 96 + (3 - i) * 356, y + 10, 336, 84, cell);
+    uiChrome(cv, s, 3);
+    subTitle(cv, 'מיספיירים', 'ספירה לפי צילינדר · מחזור נהיגה זה');
+    backButton(cv, gaugesRects().back, 'חזרה לשעונים');
+    const colOf = (cell) => cell.level === 'hot' ? '#FF617A' : cell.level === 'warn' ? UI.gold
+        : cell.level === 'ok' ? UI.white : '#6f819c';
+    uiHe(cv, 1187, 208, 'בנק 1', 24, UI.cyan);
+    uiHe(cv, 441, 208, 'בנק 2', 24, '#83CBFF');
+    cells.forEach((cell, i) => {
+        const bank = i < 4 ? 0 : 1, idx = i % 4;
+        const x = bank === 0 ? 1546 - (idx + 1) * 172 - idx * 10
+            : 800 - (idx + 1) * 172 - idx * 10;
+        const y = 224, w = 172, h = 196, col = colOf(cell);
+        uiCard(cv, x, y, w, h, cell.level === 'missing' ? '#2A4A66' : col);
+        uiHe(cv, x + w / 2, y + 38, 'צילינדר ' + cell.cyl, 22, '#CDD8E5');
+        uiNum(cv, x + w / 2, y + 138, cell.count === null ? '–' : String(cell.count),
+            cell.count !== null && cell.count >= 100 ? 62 : 88, col);
+        for (let d = 0; d < 4; d++) {
+            const filled = cell.count !== null && d < Math.min(4, cell.count);
+            cv.roundRect(x + w - 34 - d * 30, y + h - 30, 20, 6, 3,
+                filled ? col : '#22384F');
         }
     });
-    label(cv, m.partial ? 'חלקי · מחשב ראשי בלבד - טרם אומת'
-        : 'מחשב ראשי בלבד - טרם אומת', 800, 462, 20, C.faint, 'center');
-    footer(cv, s, 'מיספיירים מתוך השעונים. -- = אין אות מהרכב.', true);
+    cv.line(24, 452, 1576, 452, 1, alpha(UI.cyan, 0.30));
+    uiHe(cv, 1576, 492, 'סך הכול במדידה', 26, UI.white, 'right');
+    const totalCol = m.level === 'hot' ? '#FF617A' : m.level === 'warn' ? UI.gold : UI.white;
+    uiNum(cv, 1330, 494, m.total === null || m.total === undefined ? '–' : String(m.total),
+        40, m.total === null || m.total === undefined ? '#6f819c' : totalCol, 'right');
+    uiHe(cv, 24, 490, m.partial ? 'חלקי · מחשב ראשי בלבד - טרם אומת'
+        : 'מחשב ראשי בלבד - טרם אומת', 19, '#A7C1D7', 'left');
 }
 
 /* Track gauges (0.5.1 layout, 0.5.2 label fix): three big temperatures on top (engine oil,
@@ -1561,6 +1614,7 @@ function uiSide(cv, x, title, v, digits, unit, frac, caption, v2, digits2, unit2
 function drawGauges(cv, s) {
     if (s.gaugesSub === 'misfires' || s.misfirePage) { drawMisfirePage(cv, s); return; }
     if (s.gaugesSub === 'live' || s.livePage) { drawLive(cv, s); return; }
+    if (s.gaugesSub === 'selection') { drawSelection(cv, s); return; }
     const g = s.gauges || {}, lv = g.levels || {};
     // rolling real history for the side waveforms (500ms samples)
     const now = Date.now();
@@ -1597,9 +1651,13 @@ function drawGauges(cv, s) {
     // 0.24.0 selectable signals per gauge slot (tap cycles, saved)
     const slots = normalizeGaugeSlots(s.settings && s.settings.gaugeSlots)
         .map((key) => {
-            const m = gaugeSignal(key), v = g[key];
-            return { m, v, lv: lv[key],
-                frac: isFinite(v) ? Math.max(0, Math.min(1, (v - m.lo) / (m.hi - m.lo))) : null };
+            if (!key) return { m: { label: 'ריק', digits: 0, unit: '', lo: 0, hi: 1 },
+                v: null, lv: 'missing', frac: null };
+            const m = gaugeSignal(key), raw = g[key];
+            const cvt = convUnit(raw, m.unit, m.digits, s.settings);
+            return { m: { label: m.label, digits: cvt.digits, unit: cvt.unit },
+                v: cvt.v, lv: lv[key],
+                frac: isFinite(raw) ? Math.max(0, Math.min(1, (raw - m.lo) / (m.hi - m.lo))) : null };
         });
     uiHe(cv, 640, 126, slots[0].m.label, 25);
     uiHe(cv, 973, 126, slots[1].m.label, 25);
@@ -1626,22 +1684,21 @@ function drawGauges(cv, s) {
         slots[5].m.label, slots[5].v, slots[5].m.digits, slots[5].m.unit,
         slots[5].m.key === 'chargeAir' ? (g.coolerHistory || gaugeHist.cooler) : null,
         slots[4].lv, slots[5].lv);
-    uiHe(cv, 800, 514, 'לחץ על שעון להחלפת נתון', 14, '#5f7d99');
-    [{ id: 'live', label: 'לייב דאטה', x: 474, col: UI.cyan },
-     { id: 'misfires', label: 'מיספיירים', x: 814, col: UI.blue }].forEach((b, i) => {
-        cv.roundRect(b.x, 430, 312, 76, 10, '#03162A');
-        cv.strokeRoundRect(b.x, 430, 312, 76, 10, 3, b.col);
+    [{ id: 'selection', label: 'בחירת מדדים', x: 404, col: '#49F6B2' },
+     { id: 'live', label: 'לייב דאטה', x: 672, col: UI.cyan },
+     { id: 'misfires', label: 'מיספיירים', x: 940, col: UI.blue }].forEach((b, i) => {
+        cv.roundRect(b.x, 430, 256, 76, 10, '#03162A');
+        cv.strokeRoundRect(b.x, 430, 256, 76, 10, 3, b.col);
         icon(b.x + 27, 468, [[6, -9], [-3, 0], [6, 9]], b.col, 4);
-        uiHe(cv, b.x + (i ? 169 : 149), 464, b.label, 25);
-        uiHe(cv, b.x + 150, 491, 'לחץ לפתיחה', 19, b.col);
-        if (i) {
-            uiNum(cv, b.x + 85, 464, 'V8', 29, UI.white);
-            icon(b.x + 254, 455, [[0, 6], [6, 6], [11, 1], [26, 1], [31, 6], [37, 6], [37, 25], [31, 25], [26, 30], [11, 30], [6, 25], [0, 25], [0, 6]], b.col);
-            cv.line(b.x + 272, 450, b.x + 272, 456, 2, b.col);
-            cv.line(b.x + 265, 450, b.x + 279, 450, 2, b.col);
-            cv.line(b.x + 249, 464, b.x + 249, 476, 2, b.col);
+        uiHe(cv, b.x + 138, 464, b.label, 24);
+        uiHe(cv, b.x + 128, 491, 'לחץ לפתיחה', 18, b.col);
+        if (b.id === 'misfires') {
+            uiNum(cv, b.x + 218, 464, 'V8', 27, UI.white);
+        } else if (b.id === 'live') {
+            icon(b.x + 202, 468, [[0, 0], [9, 0], [15, -15], [22, 13], [28, -4], [32, 0], [40, 0]], b.col, 3);
         } else {
-            icon(b.x + 247, 468, [[0, 0], [11, 0], [18, -17], [26, 15], [33, -5], [37, 0], [46, 0]], b.col, 3);
+            cv.strokeRoundRect(b.x + 206, 450, 30, 30, 6, 2.5, b.col);
+            icon(b.x + 212, 466, [[0, 0], [6, 7], [16, -8]], b.col, 3.5);
         }
     });
 }
@@ -1656,84 +1713,138 @@ const LIVE_GROUP_COL = { engine: C.pink, drive: C.cyan, temps: C.orange, fuel: C
 function liveRects() {
     const chips = LIVE_GROUPS.map((g, i) => ({
         key: g[0], name: g[1],
-        x: 1552 - (i + 1) * 118 - i * 8, y: 140, w: 118, h: 42,
+        x: 1552 - (i + 1) * 118 - i * 8, y: 168, w: 118, h: 40,
     }));
     return {
         chips,
-        back: { x: 48, y: 140, w: 190, h: 42 },
-        freeze: { x: 248, y: 140, w: 120, h: 42 },
-        reset: { x: 378, y: 140, w: 180, h: 42 },
-        prev: { x: 568, y: 140, w: 64, h: 42 },
-        next: { x: 642, y: 140, w: 64, h: 42 },
+        back: { x: 24, y: 112, w: 260, h: 48 },
+        freeze: { x: 24, y: 168, w: 110, h: 40 },
+        reset: { x: 142, y: 168, w: 176, h: 40 },
+        prev: { x: 326, y: 168, w: 70, h: 40 },
+        next: { x: 404, y: 168, w: 70, h: 40 },
     };
 }
 function liveButton(cv, r, text, accent, active) {
-    cv.roundRect(r.x, r.y, r.w, r.h, 10, active ? '#0a1830e6' : C.panelSoft);
-    cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, active ? 3 : 2,
+    cv.roundRect(r.x, r.y, r.w, r.h, 10, active ? '#0A2A3F' : '#07111D');
+    cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, active ? 2.5 : 1.6,
         active ? accent : alpha(accent, 0.55));
-    if (active) {
-        neonText(cv, text, r.x + r.w / 2, r.y + 29, 21, '#ffffff', accent,
-            { align: 'center', font: 'bold' });
-    } else {
-        cv.text(visual(text), r.x + r.w / 2, r.y + 29, 21, C.dim,
-            { align: 'center', font: 'bold' });
-    }
+    uiHe(cv, r.x + r.w / 2, r.y + r.h / 2 + 8, text, 20,
+        active ? UI.white : '#CDD8E5');
 }
+/* Live Data (0.26.0 owner 07-Live): dark cards, 3 columns x 5, value +
+ * label + mini bar graph from the row's real rolling history (logic
+ * LiveData.hist). Groups/freeze/min-max/paging kept from 0.11.0.
+ * Missing = dash, never invented. */
 function drawLive(cv, s) {
     const live = s.live || { rows: [], frozen: false };
     const ui = s.liveUi || { group: 'all', page: 0 };
     const group = ui.group || 'all';
     const filtered = liveRowsForGroup(live.rows || [], group);
     const pg = livePage(filtered, ui.page || 0);
-    panel(cv, 48, 130, 1504, 342, C.cyan);
     const rects = liveRects();
+    uiChrome(cv, s, 3);
+    subTitle(cv, 'לייב דאטה', 'קריאה בלבד · ' + (live.frozen ? 'מוקפא' : 'חי'));
+    backButton(cv, rects.back, 'חזרה לשעונים');
     rects.chips.forEach((chip) => {
         liveButton(cv, chip, chip.name,
-            chip.key === 'all' ? C.pink : LIVE_GROUP_COL[chip.key],
+            chip.key === 'all' ? UI.gold : LIVE_GROUP_COL[chip.key],
             group === chip.key);
     });
-    liveButton(cv, rects.back, 'חזרה לשעונים', C.green, false);
     liveButton(cv, rects.freeze, live.frozen ? 'המשך' : 'הקפא',
-        live.frozen ? C.gold : C.cyan, !!live.frozen);
-    liveButton(cv, rects.reset, 'איפוס מינ׳/מקס׳', C.purple, false);
-    liveButton(cv, rects.prev, 'הקודם', C.cyan, false);
-    liveButton(cv, rects.next, 'הבא', C.cyan, false);
-    label(cv, 'עמוד ' + (pg.page + 1) + ' / ' + pg.pages, 922, 168, 20, C.dim, 'right');
-    // live / frozen status between the controls and the chips
-    const statusCol = live.frozen ? C.gold : C.green;
-    cv.circle(784, 161, 7, statusCol);
-    label(cv, live.frozen ? 'מוקפא' : 'חי', 800, 168, 21, statusCol, 'right');
-    if (!pg.rows.length) {
-        neonText(cv, 'אין נתונים', W / 2, 340, 52, C.dim, C.purple,
-            { align: 'center', font: 'bold' });
-    }
+        live.frozen ? UI.gold : UI.cyan, !!live.frozen);
+    liveButton(cv, rects.reset, 'איפוס מינ׳/מקס׳', '#B78CFF', false);
+    liveButton(cv, rects.prev, 'הקודם', UI.cyan, false);
+    liveButton(cv, rects.next, 'הבא', UI.cyan, false);
+    uiHe(cv, 560, 196, 'עמוד ' + (pg.page + 1) + ' / ' + pg.pages, 20, '#A7C1D7');
+    if (!pg.rows.length)
+        uiHe(cv, W / 2, 360, 'אין נתונים', 40, '#A7C1D7');
     pg.rows.forEach((r, i) => {
         const col = i % 3, row = Math.floor(i / 3);
-        const x = 48 + (2 - col) * 505, y = 192 + row * 43, w = 493, h = 41;
-        const accent = LIVE_GROUP_COL[r.group] || C.cyan;
-        cv.roundRect(x, y, w, h, 9, C.panelSoft);
-        cv.strokeRoundRect(x, y, w, h, 9, 1.5, alpha(accent, 0.45));
-        cv.fillRect(x + w - 5, y + 6, 4, h - 12, accent);
-        label(cv, r.name, x + w - 16, y + 23, 20, C.cyanSoft, 'right');
+        const x = 24 + (2 - col) * 505, y = 216 + row * 56, w = 493, h = 50;
         const missing = r.value === null || r.value === undefined;
-        const valTxt = missing ? '--'
+        cv.roundRect(x, y, w, h, 10, '#07111D');
+        cv.roundRect(x + 1, y + 1, w - 2, 20, 9, alpha('#12304A', 0.35));
+        cv.strokeRoundRect(x, y, w, h, 10, 1.2, alpha(UI.cyan, 0.28));
+        uiHe(cv, x + w - 16, y + 23, r.name, 21, UI.white, 'right');
+        const cvt = convUnit(r.value, r.unit, r.digits, s.settings);
+        const valTxt = missing ? '–'
             : r.key === 'gear'
                 ? (r.value === 0 ? 'N/P' : r.value < 0 ? 'R' : fmt(r.value, 0))
-                : fmt(r.value, r.digits) + (r.unit ? ' ' + r.unit : '');
-        neonText(cv, valTxt, x + 16, y + 27, 28,
-            missing ? C.faint : '#ffffff', accent, { align: 'left', font: 'bold' });
-        label(cv, missing ? 'מינ׳ -- · מקס׳ --'
-            : 'מינ׳ ' + fmt(r.min, r.digits) + ' · מקס׳ ' + fmt(r.max, r.digits),
-            x + w - 16, y + 38, 14, C.faint, 'right');
+                : fmt(cvt.v, cvt.digits) + (cvt.unit ? ' ' + cvt.unit : '');
+        if (hasHebrew(valTxt)) {
+            cv.text(visual(valTxt), x + 16, y + 35, 28,
+                missing ? '#6f819c' : UI.white, { align: 'left', font: 'bold' });
+        } else {
+            uiNum(cv, x + 16, y + 35, valTxt, valTxt.length > 9 ? 26 : 32,
+                missing ? '#6f819c' : UI.white, 'left');
+        }
+        // mini graph: real rolling history, normalised to its own range
+        const hist = (r.history || []).filter((v) => isFinite(v));
+        const gx = x + 196, gw = 104, gy = y + 40;
+        if (hist.length >= 2) {
+            let lo = Math.min.apply(null, hist), hi = Math.max.apply(null, hist);
+            if (hi - lo < 1e-9) { lo -= 0.5; hi += 0.5; }
+            hist.slice(-24).forEach((v, k, arr) => {
+                const bh = 3 + 21 * (v - lo) / (hi - lo);
+                cv.fillRect(gx + k * (gw / 24), gy - bh, gw / 24 - 1.5, bh,
+                    alpha(UI.cyan, 0.45 + 0.55 * (k + 1) / arr.length));
+            });
+        } else {
+            for (let k = 0; k < 12; k++)
+                cv.fillRect(gx + k * (gw / 12), gy - 3, gw / 12 - 2, 3, '#22384F');
+        }
+        const minC = convUnit(r.min, r.unit, r.digits, s.settings);
+        const maxC = convUnit(r.max, r.unit, r.digits, s.settings);
+        uiHe(cv, x + w - 16, y + 44, missing ? 'מינ׳ – · מקס׳ –'
+            : 'מינ׳ ' + fmt(minC.v, minC.digits) + ' · מקס׳ ' + fmt(maxC.v, maxC.digits),
+            14, '#7E97B0', 'right');
         const ageTxt = missing ? r.note
             : r.age === null || r.age === undefined ? r.note
             : r.note + ' · ' + (r.age < 1.5 ? 'עכשיו' : Math.round(r.age) + ' שנ׳');
-        const ageCol = missing ? C.faint
-            : r.age > 15 ? C.red : r.age > 6 ? C.gold : C.faint;
-        cv.text(visual(ageTxt), x + 16, y + 38, 14, ageCol,
+        const ageCol = !missing && r.age > 15 ? '#FF617A'
+            : !missing && r.age > 6 ? UI.gold : '#7E97B0';
+        cv.text(visual(ageTxt), x + 16, y + 47, 13, ageCol,
             { align: 'left', font: 'label' });
     });
-    footer(cv, s, 'לייב דאטה קריאה בלבד. -- = אין אות. שמן גיר/לחץ שמן/נוק עד גילוי.', true);
+}
+
+/* בחירת מדדים (0.26.0 owner 09-Selection): 12 metrics with checkboxes,
+ * selected = the up-to-6 gauge slots. Tap adds (first empty slot) or
+ * removes; saved in settings via toggleGaugeSignal (logic.js). */
+function selectionRects() {
+    return {
+        back: { x: 24, y: 112, w: 300, h: 48 },
+        cards: GAUGE_SIGNALS.map((g, i) => ({
+            key: g.key,
+            x: 35 + (3 - (i % 4)) * 386, y: 176 + Math.floor(i / 4) * 90,
+            w: 372, h: 76,
+        })),
+    };
+}
+function drawSelection(cv, s) {
+    const slots = normalizeGaugeSlots(s.settings && s.settings.gaugeSlots);
+    const selected = slots.filter((k) => k);
+    uiChrome(cv, s, 3);
+    subTitle(cv, 'בחירת מדדים', 'תצוגת שעונים');
+    backButton(cv, selectionRects().back, 'חזרה לשעונים');
+    selectionRects().cards.forEach((r, i) => {
+        const on = selected.indexOf(r.key) >= 0;
+        cv.roundRect(r.x, r.y, r.w, r.h, 12, on ? '#0A2A3F' : '#07111D');
+        cv.strokeRoundRect(r.x, r.y, r.w, r.h, 12, on ? 2.2 : 1.4,
+            on ? UI.cyan : alpha(UI.cyan, 0.35));
+        const bx = r.x + r.w - 58, by = r.y + 22;
+        cv.roundRect(bx, by, 32, 32, 7, on ? UI.cyan : '#07111D');
+        cv.strokeRoundRect(bx, by, 32, 32, 7, 2, on ? UI.cyan : '#5F7D99');
+        if (on) cv.polyline([[bx + 7, by + 17], [bx + 14, by + 24], [bx + 26, by + 9]],
+            4, '#03162A');
+        uiHe(cv, r.x + r.w / 2 - 24, r.y + 48, GAUGE_SIGNALS[i].label, 26,
+            on ? UI.white : '#CDD8E5');
+    });
+    uiHe(cv, 1576, 492, 'מדדים שנבחרו', 24, UI.cyan, 'right');
+    uiNum(cv, 1330, 494, selected.length + ' / 12', 32, UI.white, 'right');
+    uiHe(cv, 24, 490, selected.length >= 6
+        ? 'השעונים מלאים · הסר מדד כדי להוסיף אחר'
+        : 'לחץ על מדד להוספה או הסרה · עד 6 בשעונים', 19, '#A7C1D7', 'left');
 }
 
 /* App settings (הגדרות, 0.12.0): sub-page inside יומן (tap הגדרות in the
@@ -1742,129 +1853,151 @@ function drawLive(cv, s) {
  * defaults; weight/power/redline step, drive toggles. Derived total
  * mass + hp/tonne in the title row; איפוס לברירת מחדל resets. */
 const SETTING_ROWS = [
-    ['model', 'דגם', C.pink],
-    ['weightKg', 'משקל רכב', C.cyan],
-    ['driverFuelKg', 'נהג + דלק', C.green],
-    ['powerHp', 'הספק', C.orange],
-    ['redline', 'קו אדום', C.red],
-    ['drive', 'הנעה', C.purple],
+    ['model', 'דגם'], ['drive', 'הנעה'],
+    ['speedUnit', 'יחידות מהירות'], ['pressureUnit', 'יחידות לחץ'],
+    ['tempUnit', 'יחידות טמפרטורה'], ['language', 'שפת ממשק'],
+    ['weightKg', 'משקל רכב'], ['driverFuelKg', 'נהג + דלק'],
+    ['powerHp', 'הספק'], ['redline', 'קו אדום'],
 ];
 function settingsRects() {
     const rows = SETTING_ROWS.map((r, i) => {
-        // RTL grid: first card top-right, 2 columns x 3 rows
-        const x = 48 + (1 - (i % 2)) * 776, y = 204 + Math.floor(i / 2) * 94;
+        // RTL grid: first card top-right, 2 columns x 5 rows
+        const x = 48 + (1 - (i % 2)) * 776, y = 158 + Math.floor(i / 2) * 65;
         return {
-            key: r[0], x, y, w: 728, h: 84,
-            minus: { x: x + 14, y: y + 14, w: 66, h: 56 },
-            plus: { x: x + 728 - 80, y: y + 14, w: 66, h: 56 },
+            key: r[0], x, y, w: 728, h: 58,
+            minus: { x: x + 10, y: y + 8, w: 54, h: 42 },
+            plus: { x: x + 72, y: y + 8, w: 54, h: 42 },
         };
     });
     return {
         rows,
-        back: { x: 48, y: 134, w: 300, h: 58 },
-        reset: { x: 362, y: 134, w: 300, h: 58 },
-        open: { x: 1212, y: 414, w: 340, h: 50 },   // diary bottom strip
+        back: { x: 24, y: 112, w: 300, h: 48 },
+        reset: { x: 336, y: 112, w: 250, h: 48 },
+        open: { x: 24, y: 440, w: 340, h: 58 },   // diary bottom strip (left)
     };
 }
 function settingValueText(key, st) {
-    if (key === 'model') return st.model;
+    if (key === 'model') return st.model === 'M8' ? 'M8 / F93' : st.model;
     if (key === 'weightKg') return fmtThousands(st.weightKg) + ' ק״ג';
     if (key === 'driverFuelKg') return fmtThousands(st.driverFuelKg) + ' ק״ג';
     if (key === 'powerHp') return fmtThousands(st.powerHp) + ' כ״ס';
     if (key === 'redline') return fmtThousands(st.redline) + ' סל״ד';
     if (key === 'drive') return st.driveHe || (st.drive === 'awd' ? '4WD' : 'אחורית');
+    if (key === 'speedUnit') return st.speedUnit === 'mph' ? 'mph' : 'km/h';
+    if (key === 'pressureUnit') return st.pressureUnit === 'psi' ? 'psi' : 'bar';
+    if (key === 'tempUnit') return st.tempUnit === 'f' ? '°F' : '°C';
+    if (key === 'language') return 'עברית';
     return '--';
 }
 function stepperButton(cv, r, glyph, accent) {
-    cv.roundRect(r.x, r.y, r.w, r.h, 12, '#0A1B2E');
-    cv.strokeRoundRect(r.x, r.y, r.w, r.h, 12, 2.5, alpha(accent, 0.8));
-    neonText(cv, glyph, r.x + r.w / 2, r.y + 42, 40, '#ffffff', accent,
-        { align: 'center', font: 'bold' });
+    cv.roundRect(r.x, r.y, r.w, r.h, 10, '#0A1B2E');
+    cv.strokeRoundRect(r.x, r.y, r.w, r.h, 10, 2, alpha(accent, 0.8));
+    uiNum(cv, r.x + r.w / 2, r.y + 33, glyph, 32, UI.white);
 }
+/* הגדרות יומן / פרופיל רכב (0.26.0 owner 11-Profile): profile cards
+ * (model/drive/units/language) plus the existing weight/driver+fuel/
+ * power/redline steppers - nothing removed, all saved in the app. */
 function drawSettings(cv, s) {
     const st = s.settings || {};
     const rects = settingsRects();
     uiChrome(cv, s, 2);
-    uiHe(cv, 1552, 142, 'הגדרות', 34, UI.white, 'right');
-    uiHe(cv, 1552, 170, 'משקל כולל ' + fmtThousands(st.totalMassKg || 0) + ' ק״ג · ' +
-        fmtThousands(st.powerPerTonne || 0) + ' כ״ס לטון', 21, UI.gold, 'right');
-    const back = rects.back;
-    uiCard(cv, back.x, back.y, back.w, back.h, '#49F6B2');
-    uiHe(cv, back.x + back.w / 2, back.y + 39, 'חזרה ליומן', 27, UI.white);
-    const reset = rects.reset;
-    uiCard(cv, reset.x, reset.y, reset.w, reset.h, '#FF617A');
-    uiHe(cv, reset.x + reset.w / 2, reset.y + 39, 'איפוס לברירת מחדל', 25, UI.white);
+    subTitle(cv, 'הגדרות יומן', 'פרופיל רכב');
+    backButton(cv, rects.back, 'חזרה ליומן');
+    cv.roundRect(rects.reset.x, rects.reset.y, rects.reset.w, rects.reset.h, 10, '#1A0E16');
+    cv.strokeRoundRect(rects.reset.x, rects.reset.y, rects.reset.w, rects.reset.h, 10, 1.8,
+        alpha('#FF617A', 0.8));
+    uiHe(cv, rects.reset.x + rects.reset.w / 2, rects.reset.y + 33,
+        'איפוס לברירת מחדל', 22, UI.white);
+    uiHe(cv, 800, 140, 'משקל כולל ' + fmtThousands(st.totalMassKg || 0) + ' ק״ג · ' +
+        fmtThousands(st.powerPerTonne || 0) + ' כ״ס לטון', 20, UI.gold);
     rects.rows.forEach((r, i) => {
-        const accent = [UI.gold, UI.cyan, '#49F6B2', '#FF9E3D', '#FF617A', '#B78CFF'][i];
-        uiCard(cv, r.x, r.y, r.w, r.h, accent);
-        uiHe(cv, r.x + r.w - 96, r.y + 31, SETTING_ROWS[i][1], 23, UI.dim, 'right');
+        const accent = UI.cyan;
+        cv.roundRect(r.x, r.y, r.w, r.h, 12, '#07111D');
+        cv.roundRect(r.x + 1, r.y + 1, r.w - 2, 22, 11, alpha('#12304A', 0.35));
+        cv.strokeRoundRect(r.x, r.y, r.w, r.h, 12, 1.3, alpha(accent, 0.35));
+        uiHe(cv, r.x + r.w - 24, r.y + 38, SETTING_ROWS[i][1], 24, UI.white, 'right');
         const txt = settingValueText(r.key, st);
         const m = txt.match(/^([\d, ]+?)\s+([^\d].*)$/);
         if (m) {
-            uiNum(cv, r.x + r.w / 2 + 34, r.y + 68, m[1], 44, UI.white);
-            uiHe(cv, r.x + r.w / 2 - 58, r.y + 64, m[2], 21, accent);
-        } else uiHe(cv, r.x + r.w / 2, r.y + 66, txt, 36, UI.white);
-        stepperButton(cv, r.minus, '-', accent);
-        stepperButton(cv, r.plus, '+', accent);
+            uiNum(cv, r.x + 300, r.y + 42, m[1], 38, accent, 'right');
+            uiHe(cv, r.x + 312, r.y + 38, m[2], 20, accent, 'left');
+        } else if (/^[\x00-\x7F°]+$/.test(txt)) {
+            uiNum(cv, r.x + 250, r.y + 42, txt, 38, accent);
+        } else {
+            uiHe(cv, r.x + 250, r.y + 40, txt, 30, accent);
+        }
+        if (r.key !== 'language') {
+            stepperButton(cv, r.minus, '-', accent);
+            stepperButton(cv, r.plus, '+', accent);
+        }
     });
-    uiHe(cv, 1552, 510, 'הגדרות נשמרות באפליקציה · שום דבר לא נכתב לרכב', 18, UI.dim, 'right');
+    uiHe(cv, 1576, 508, 'הגדרות נשמרות באפליקציה · שום דבר לא נכתב לרכב', 17, '#A7C1D7', 'right');
 }
 
+/* יומן (0.26.0 owner 04-Journal): 8 personal-record cards, 4x2, with
+ * the session figure beside each all-time record; profile strip below
+ * with the settings button at the left. */
 function drawDiary(cv, s) {
     if (s.diarySub === 'settings' || s.settingsPage) { drawSettings(cv, s); return; }
     const a = (s.diary && s.diary.allTime) || {}, ses = (s.diary && s.diary.session) || {};
-    uiChrome(cv, s, 2);
-    const pink = '#FF47C8', green = '#49F6B2';
-    const hero = [
-        { title: 'שיא אישי 0–100', value: fmtTime(a.best0100), unit: 'שניות',
-          session: fmtTime(ses.best0100) + ' שנ׳', accent: pink },
-        { title: 'שיא אישי 100–200', value: fmtTime(a.best100200), unit: 'שניות',
-          session: fmtTime(ses.best100200) + ' שנ׳', accent: UI.cyan },
-        { title: 'שיא אישי דריפט', value: fmtThousands(a.bestDriftScore || 0), unit: 'נקודות',
-          session: fmtThousands(ses.bestDriftScore || 0) + ' נק׳', accent: UI.gold,
-          stars: a.bestDriftStars || 0 },
-    ];
-    hero.forEach((c, i) => {
-        const x = 24 + (2 - i) * 524, y = 116, w = 504, h = 154;
-        uiCard(cv, x, y, w, h, c.accent);
-        uiTrophy(cv, x + w - 58, y + 58, 27, c.accent);
-        uiHe(cv, x + w - 108, y + 42, c.title, 25, UI.white, 'right');
-        uiHe(cv, x + w - 108, y + 70, 'כל הזמנים', 18, UI.dim, 'right');
-        uiNum(cv, x + 238, y + 132, c.value, c.value.length > 6 ? 62 : 74, c.accent, 'right');
-        uiHe(cv, x + 258, y + 124, c.unit, 21, UI.dim, 'left');
-        if (c.stars !== undefined) uiStars(cv, x + 410, y + 128, 12, c.stars);
-        uiHe(cv, x + 24, y + 40, 'נסיעה ' + c.session, 19, UI.dim, 'left');
-    });
-    const cells = [
-        ['כוכבי דריפט', String(a.bestDriftStars || 0), '/ 5', (ses.bestDriftStars || 0) + ' / 5', UI.gold, a.bestDriftStars || 0],
-        ['מהירות מרבית', fmt(a.maxSpeed, 0), 'קמ״ש', fmt(ses.maxSpeed, 0) + ' קמ״ש', UI.cyan],
-        ['G לרוחב מרבי', fmt(a.maxGLat, 2), 'g', fmt(ses.maxGLat, 2) + ' g', pink],
-        ['G לאורך מרבי', fmt(a.maxGLong, 2), 'g', fmt(ses.maxGLong, 2) + ' g', green],
-        ['סל״ד מרבי', fmtThousands(a.maxRpm || 0), 'סל״ד', fmtThousands(ses.maxRpm || 0), '#FF9E3D'],
-    ];
-    cells.forEach((c, i) => {
-        const x = 24 + (4 - i) * 313.6, y = 286, w = 297.6, h = 112;
-        uiCard(cv, x, y, w, h, c[4]);
-        uiTrophy(cv, x + w - 38, y + 38, 16, c[4]);
-        uiHe(cv, x + w - 70, y + 34, c[0], 21, UI.white, 'right');
-        uiNum(cv, x + 118, y + 86, c[1], c[1].length > 5 ? 40 : 48, UI.white, 'right');
-        uiHe(cv, x + 132, y + 80, c[2], 17, c[4], 'left');
-        uiHe(cv, x + 16, y + 102, 'נסיעה ' + c[3], 16, UI.dim, 'left');
-        if (c[5] !== undefined) uiStars(cv, x + w - 78, y + 84, 9, c[5]);
-    });
     const st = s.settings || {};
-    uiCard(cv, 24, 414, 1552, 58, UI.cyan);
+    uiChrome(cv, s, 2);
+    const pink = '#FF47C8';
+    uiTrophy(cv, 1546, 128, 17, UI.gold);
+    uiHe(cv, 1508, 140, 'שיאים אישיים', 32, UI.white, 'right');
+    uiHe(cv, 24, 140, (s.data && s.data.demo ? 'נתוני הדגמה · ' : '') +
+        (st.model === 'M8' ? 'M8 / F93' : (st.model || 'M8')), 20, '#83CBFF', 'left');
+    const speedC = convUnit(a.maxSpeed, 'קמ״ש', 0, st);
+    const speedSes = convUnit(ses.maxSpeed, 'קמ״ש', 0, st);
+    const cards = [
+        { title: '0–100 קמ״ש', value: fmtTime(a.best0100), unit: 'שניות',
+          prev: fmtTime(ses.best0100), accent: pink },
+        { title: '100–200 קמ״ש', value: fmtTime(a.best100200), unit: 'שניות',
+          prev: fmtTime(ses.best100200), accent: UI.cyan },
+        { title: 'שיא דריפט', value: fmtThousands(a.bestDriftScore || 0), unit: 'נקודות',
+          prev: fmtThousands(ses.bestDriftScore || 0), accent: UI.gold },
+        { title: 'דירוג דריפט', value: (a.bestDriftStars || 0) + ' / 5', unit: 'כוכבים',
+          prev: (ses.bestDriftStars || 0) + ' / 5', accent: UI.gold },
+        { title: 'מהירות מרבית', value: fmt(speedC.v, 0), unit: speedC.unit,
+          prev: fmt(speedSes.v, 0), accent: UI.cyan },
+        { title: 'תאוצה צידית', value: fmt(a.maxGLat, 2), unit: 'g',
+          prev: fmt(ses.maxGLat, 2), accent: '#83CBFF' },
+        { title: 'תאוצה אורכית', value: fmt(a.maxGLong, 2), unit: 'g',
+          prev: fmt(ses.maxGLong, 2), accent: '#83CBFF' },
+        { title: 'סל״ד מרבי', value: fmtThousands(a.maxRpm || 0), unit: 'סל״ד',
+          prev: fmtThousands(ses.maxRpm || 0), accent: pink },
+    ];
+    cards.forEach((c, i) => {
+        const x = 24 + (3 - (i % 4)) * 393, y = i < 4 ? 154 : 298, w = 381, h = 132;
+        uiCard(cv, x, y, w, h, c.accent);
+        uiTrophy(cv, x + 40, y + 36, 15, c.accent);
+        uiHe(cv, x + w - 20, y + 40, c.title, 25, UI.white, 'right');
+        uiNum(cv, x + 150, y + 104, c.value, c.value.length > 6 ? 52 : 62,
+            c.accent, 'right');
+        uiHe(cv, x + 162, y + 98, c.unit, 19, '#A7C1D7', 'left');
+        cv.line(x + w - 104, y + 58, x + w - 104, y + 112, 1, alpha(UI.cyan, 0.35));
+        uiHe(cv, x + w - 20, y + 78, 'נסיעה', 17, '#A7C1D7', 'right');
+        uiNum(cv, x + w - 20, y + 108, c.prev, 26, UI.white, 'right');
+    });
+    // profile strip + settings button (left, per owner screen)
+    cv.roundRect(24, 440, 1552, 58, 12, '#07111D');
+    cv.strokeRoundRect(24, 440, 1552, 58, 12, 1.3, alpha(UI.cyan, 0.35));
     const open = settingsRects().open;
-    cv.roundRect(open.x, open.y, open.w, open.h, 12, '#0A1B2E');
-    cv.strokeRoundRect(open.x, open.y, open.w, open.h, 12, 2, alpha(UI.gold, 0.85));
-    uiHe(cv, open.x + open.w / 2, open.y + 35, 'הגדרות', 27, UI.white);
-    uiHe(cv, 1176, 451, (st.model || 'M8') + ' · משקל כולל ' + fmtThousands(st.totalMassKg || 0) +
-        ' ק״ג · ' + fmtThousands(st.powerHp || 0) + ' כ״ס · ' +
-        fmtThousands(st.powerPerTonne || 0) + ' כ״ס לטון · הנעה ' + (st.driveHe || '--'),
-        23, UI.gold, 'right');
-    uiHe(cv, 1552, 510, 'שיאי כל הזמנים נשמרים באפליקציה', 18, UI.dim, 'right');
+    cv.roundRect(open.x, open.y, open.w, open.h, 12, '#03162A');
+    cv.strokeRoundRect(open.x, open.y, open.w, open.h, 12, 2, UI.cyan);
+    cv.polyline([[open.x + 34, open.y + 20], [open.x + 22, open.y + 29],
+        [open.x + 34, open.y + 38]], 3.5, UI.cyan);
+    uiHe(cv, open.x + open.w / 2 + 14, open.y + 38, 'הגדרות', 26, UI.white);
+    uiHe(cv, 1556, 477, 'פרופיל רכב', 21, '#A7C1D7', 'right');
+    uiNum(cv, 1396, 477, st.model === 'M8' ? 'M8 / F93' : (st.model || 'M8'),
+        26, UI.white, 'right');
+    uiHe(cv, 1150, 477, 'מדדים ביומן', 21, '#A7C1D7', 'right');
+    uiNum(cv, 1010, 477, '08', 26, UI.white, 'right');
+    uiHe(cv, 800, 477, 'הנעה', 21, '#A7C1D7', 'right');
+    uiHe(cv, 700, 477, st.driveHe || '--', 24, UI.cyan, 'right');
+    uiHe(cv, 560, 477, fmtThousands(st.totalMassKg || 0) + ' ק״ג · ' +
+        fmtThousands(st.powerHp || 0) + ' כ״ס', 20, UI.gold, 'right');
 }
-
 
 /* Signal Discovery (0.25.0 redesign): parked read-only scan, same owner
  * chrome/cards as faults. Left summary (counts + progress + start/stop),
@@ -1872,79 +2005,87 @@ function drawDiary(cv, s) {
  * Discovery wires nothing and writes nothing to the car. */
 const DISC_STATUS = {
     found: ['נמצא', '#49F6B2'], partial: ['חלקי', '#FFC12C'],
-    missing: ['לא ענה', '#FF617A'], pending: ['ממתין', '#A7C1D7'],
+    missing: ['לא זמין', '#FF617A'], pending: ['ממתין', '#A7C1D7'],
 };
 function discoveryRects() {
-    return { button: { x: 48, y: 414, w: 292, h: 62 } };
+    return { button: { x: 640, y: 424, w: 320, h: 56 } };
 }
+/* גילוי אותות (0.26.0 owner 05/10): front car in a scan frame at the
+ * centre, engine/temperature list right, pressures/ignition list left,
+ * percent + checked count + progress, rescan button. Same read-only
+ * rows/statuses as before; discovery wires and writes nothing. */
 function drawDiscovery(cv, s) {
     const d = s.discovery || { phase: 'idle', progress: 0, step: '', rows: [], code: '' };
     const running = d.phase === 'running';
     const rows = d.rows && d.rows.length ? d.rows : [];
-    const counts = { found: 0, partial: 0, missing: 0, pending: 0 };
-    rows.forEach((r) => { counts[DISC_STATUS[r.status] ? r.status : 'pending']++; });
+    const byKey = {};
+    rows.forEach((r) => { byKey[r.key] = r; });
+    const checked = rows.filter((r) => r.status && r.status !== 'pending').length;
     const frac = Math.max(0, Math.min(1, d.progress || 0));
     uiChrome(cv, s, 1);
-
-    // left summary card
-    uiCard(cv, 24, 116, 340, 388, UI.cyan);
-    uiHe(cv, 340, 152, 'סיכום סריקה', 27, UI.white, 'right');
-    uiNum(cv, 194, 232, String(rows.length || 12), 86, UI.white);
-    uiHe(cv, 194, 262, 'אותות נבדקים', 20, UI.dim);
-    [['found', 92], ['partial', 194], ['missing', 296]].forEach((it) => {
-        const st = DISC_STATUS[it[0]];
-        uiNum(cv, it[1], 330, String(counts[it[0]]), 48, st[1]);
-        uiHe(cv, it[1], 358, st[0], 19, st[1]);
-    });
-    if (counts.pending) uiHe(cv, 194, 390, 'ממתין ' + counts.pending, 19, UI.dim);
-    const btn = discoveryRects().button;
-    cv.roundRect(btn.x, btn.y, btn.w, btn.h, 12, running ? '#2A0E18' : '#06251F');
-    cv.strokeRoundRect(btn.x, btn.y, btn.w, btn.h, 12, 2.5,
-        alpha(running ? '#FF617A' : '#49F6B2', 0.9));
-    uiHe(cv, btn.x + btn.w / 2, btn.y + 41, running ? 'עצור סריקה' : 'התחל סריקה', 28, UI.white);
-    uiHe(cv, 194, 500, 'קריאה בלבד · בחניה', 18, UI.dim);
-
-    // right title / status / progress
-    uiHe(cv, 1552, 146, 'גילוי אותות', 32, UI.white, 'right');
+    const done = d.phase === 'done';
+    uiHe(cv, 800, 128, done ? 'הסריקה הושלמה' : 'גילוי אותות', 32,
+        done ? '#49F6B2' : UI.white);
     const statusTxt = d.phase === 'refused' ? 'עצור את הרכב כדי לסרוק'
         : d.phase === 'confirm' ? 'אין אות מהירות · לחץ שוב לאישור שהרכב חונה'
         : running ? (d.step || 'סורק…')
-        : d.phase === 'done' ? 'הסריקה הסתיימה · צלם ושלח את התוצאות'
-        : d.phase === 'stopped' ? 'הסריקה נעצרה'
-        : 'מנוע דולק, רכב חונה, ואז התחל סריקה';
-    uiHe(cv, 1552, 178, statusTxt, 22,
-        d.phase === 'refused' ? '#FF617A' : running ? UI.gold : UI.dim, 'right');
-    const bx = 388, bw = 1060, by = 192, bh = 14;
-    cv.roundRect(bx, by, bw, bh, 7, '#12233D');
-    cv.strokeRoundRect(bx, by, bw, bh, 7, 1.5, alpha(UI.cyan, 0.45));
-    if (frac > 0) {
-        const fw = Math.max(bh, bw * frac);
-        cv.rampRect(bx + bw - fw, by, fw, bh, 7, ['#49F6B2', UI.cyan, '#B78CFF', '#FF47C8'], bx, bw);
+        : done ? (s.data && s.data.demo ? 'תוצאות הדגמה' : 'צלם ושלח את התוצאות')
+        : d.phase === 'stopped' ? (d.step || 'הסריקה נעצרה')
+        : 'סריקה בחניה בלבד · מנוע דולק';
+    uiHe(cv, 800, 154, statusTxt, 19,
+        d.phase === 'refused' ? '#FF617A' : running ? UI.gold : '#A7C1D7');
+    // centre car + scan frame corners + moving scan line while running
+    if (!drawFrontImage(cv, 647, 162, 306, 215)) drawRingImage(cv, 600, 200, 400, 133);
+    const fx = 618, fy = 158, fw = 364, fh = 224, cl = 34;
+    [[fx, fy, 1, 1], [fx + fw, fy, -1, 1], [fx, fy + fh, 1, -1], [fx + fw, fy + fh, -1, -1]]
+        .forEach((c) => {
+            cv.line(c[0], c[1], c[0] + c[2] * cl, c[1], 3.5, UI.cyan);
+            cv.line(c[0], c[1], c[0], c[1] + c[3] * cl, 3.5, UI.cyan);
+        });
+    if (running) {
+        const ly = fy + 16 + (Math.sin(Date.now() / 550) * 0.5 + 0.5) * (fh - 32);
+        cv.line(fx + 8, ly, fx + fw - 8, ly, 7, alpha(UI.cyan, 0.22));
+        cv.line(fx + 8, ly, fx + fw - 8, ly, 2.5, UI.cyan);
     }
-    uiNum(cv, 1510, by + 13, Math.round(frac * 100) + '%', 24, UI.cyan, 'right');
-
-    // 12 result rows, two RTL columns of six, dark cards + status pills
-    rows.slice(0, 12).forEach((r, i) => {
-        const col = i < 6 ? 0 : 1;
-        const x = col === 0 ? 972 : 388, y = 220 + (i % 6) * 44, w = 580, h = 38;
-        const st = DISC_STATUS[r.status] || DISC_STATUS.pending;
-        cv.roundRect(x, y, w, h, 9, '#07111D');
-        cv.strokeRoundRect(x, y, w, h, 9, 1.2, alpha(st[1], 0.42));
-        cv.fillRect(x + w - 5, y + 7, 4, h - 14, st[1]);
-        uiHe(cv, x + w - 18, y + 27, r.name, 20, UI.white, 'right');
-        cv.roundRect(x + 282, y + 6, 98, 26, 7, alpha(st[1], 0.16));
-        cv.strokeRoundRect(x + 282, y + 6, 98, 26, 7, 1.2, alpha(st[1], 0.65));
-        uiHe(cv, x + 331, y + 26, st[0], 18, st[1]);
-        if (r.detail) cv.text(r.detail, x + 264, y + 26, 16, UI.dim,
-            { align: 'right', font: 'label' });
-        else uiHe(cv, x + 264, y + 26, '—', 18, UI.dim, 'right');
+    // side lists (existing 12 targets, split by meaning)
+    const nameOf = { units: 'יחידות בקרה', timing: 'קידום הצתה', knock: 'תיקון הצתה' };
+    const lists = [
+        { title: 'מנוע וטמפרטורות', x: 1090, keys: ['units', 'dme2', 'chargeAir', 'gearboxTemp', 'misfire1', 'misfire2'] },
+        { title: 'לחצים והצתה', x: 24, keys: ['boost', 'fuelRail', 'lambda', 'timing', 'oilPressure', 'knock'] },
+    ];
+    lists.forEach((list) => {
+        uiHe(cv, list.x + 486, 140, list.title, 26, UI.white, 'right');
+        list.keys.forEach((key, i) => {
+            const r = byKey[key] || { name: key, status: 'pending', detail: '' };
+            const st = DISC_STATUS[r.status] || DISC_STATUS.pending;
+            const y = 158 + i * 52;
+            cv.line(list.x, y + 46, list.x + 486, y + 46, 1, alpha(UI.cyan, 0.18));
+            uiHe(cv, list.x + 486, y + 24, nameOf[key] || r.name, 22, UI.white, 'right');
+            if (r.detail) cv.text(r.detail, list.x + 486, y + 42, 14, '#7E97B0',
+                { align: 'right', font: 'label' });
+            uiHe(cv, list.x + 104, y + 28, st[0], 20, st[1], 'right');
+            cv.circle(list.x + 22, y + 22, 6, st[1]);
+            cv.circle(list.x + 22, y + 22, 11, alpha(st[1], 0.22));
+        });
     });
-    if (!rows.length)
-        uiHe(cv, 970, 350, 'לחץ התחל סריקה כדי לבדוק אילו אותות עונים', 26, UI.dim);
-    if (d.code) uiNum(cv, 388, 500, d.code, 23, UI.gold, 'left');
-    uiHe(cv, 1552, 500, 'לא מחבר אוטומטית · החיבור אחרי שתשלח תוצאות', 18, UI.dim, 'right');
+    // progress + rescan/stop button (centre)
+    uiHe(cv, 982, 404, 'אותות שנבדקו', 20, '#A7C1D7', 'right');
+    uiNum(cv, 838, 406, checked + ' / ' + (rows.length || 12), 28, UI.white, 'right');
+    uiNum(cv, 716, 406, Math.round(frac * 100) + '%', 34, UI.cyan, 'right');
+    cv.roundRect(620, 414, 360, 9, 4, '#12233D');
+    if (frac > 0) cv.roundRect(620 + 360 - Math.max(9, 360 * frac), 414,
+        Math.max(9, 360 * frac), 9, 4, UI.cyan);
+    const btn = discoveryRects().button;
+    cv.roundRect(btn.x, btn.y, btn.w, btn.h, 12, running ? '#2A0E18' : '#03162A');
+    cv.strokeRoundRect(btn.x, btn.y, btn.w, btn.h, 12, 2.5,
+        alpha(running ? '#FF617A' : UI.cyan, 0.9));
+    cv.polyline([[btn.x + 34, btn.y + 19], [btn.x + 22, btn.y + 28],
+        [btn.x + 34, btn.y + 37]], 3.5, running ? '#FF617A' : UI.cyan);
+    uiHe(cv, btn.x + btn.w / 2 + 14, btn.y + 38,
+        running ? 'עצור סריקה' : done ? 'סריקה מחדש' : 'התחל סריקה', 27, UI.white);
+    if (d.code) uiNum(cv, 24, 508, d.code, 20, UI.gold, 'left');
+    uiHe(cv, 1576, 508, 'קריאה בלבד · לא מחבר אוטומטית', 17, '#A7C1D7', 'right');
 }
-
 
 /* Fault codes (0.23.0): owner M-Judge-Faults.zip spec on 1600x520, same
  * chrome as gauges/drift/launch: bg #02060B, turquoise #09DEFF, gold
@@ -1955,13 +2096,34 @@ function drawDiscovery(cv, s) {
 function faultsRects() {
     return {
         button: { x: 38, y: 399, w: 337, h: 62 },
+        scanStop: { x: 640, y: 432, w: 320, h: 56 },
         next: { x: 428, y: 458, w: 150, h: 58 },
         prev: { x: 660, y: 458, w: 150, h: 58 },
     };
 }
 const FAULTS_PER_PAGE = 4;
+/* סריקת תקלות (0.26.0 owner 12-FaultScan): clean progress screen while
+ * the read-only scan runs - percent, bar, units checked X/Y, stop. */
+function drawFaultScan(cv, s, f) {
+    uiChrome(cv, s, 0);
+    const frac = Math.max(0, Math.min(1, f.progress || 0));
+    uiHe(cv, 800, 176, 'סריקת יחידות בקרה', 38, UI.white);
+    uiNum(cv, 800, 296, Math.round(frac * 100) + '%', 118, UI.cyan);
+    cv.roundRect(340, 330, 920, 14, 7, '#12233D');
+    if (frac > 0) cv.roundRect(340, 330, Math.max(14, 920 * frac), 14, 7, UI.cyan);
+    const scanned = f.scanned === null || f.scanned === undefined ? '–' : f.scanned;
+    const total = f.totalUnits ? f.totalUnits : '–';
+    uiHe(cv, 800, 392, 'יחידות שנבדקו', 24, '#CDD8E5');
+    uiNum(cv, 640, 394, scanned + ' / ' + total, 34, UI.white, 'right');
+    if (f.step) uiHe(cv, 800, 424, f.step, 19, '#A7C1D7');
+    const btn = faultsRects().scanStop;
+    cv.roundRect(btn.x, btn.y, btn.w, btn.h, 12, '#2A0E18');
+    cv.strokeRoundRect(btn.x, btn.y, btn.w, btn.h, 12, 2.5, alpha('#FF617A', 0.9));
+    uiHe(cv, btn.x + btn.w / 2, btn.y + 38, 'עצור סריקה', 26, UI.white);
+}
 function drawFaults(cv, s) {
     const f = s.faults || { phase: 'idle', progress: 0, step: '', list: [], total: null, page: 0, units: 0 };
+    if (f.phase === 'running') { drawFaultScan(cv, s, f); return; }
     const list = f.list || [];
     const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
     const page = Math.max(0, Math.min(f.page || 0, pages - 1));
@@ -2122,63 +2284,67 @@ function drawFaults(cv, s) {
 }
 
 
-/* Splash (0.24.0): ~1.6s opening - the three M stripes sweep in, the
- * car fades up and its lights flare on, then main.js lands on Gauges.
- * t = 0..1 progress. Tap / any mode button skips it (main.js). */
-function drawSplash(cv, t) {
+/* Splash (0.26.0 owner 00-Start): big front M8 at the right, M stripes
+ * + M JUDGE at the left, model line, tap-to-open. ~1.6 s in main.js,
+ * tap / mode button skips. t = 0..1, opts = { model, demo }. */
+function drawSplash(cv, t, opts) {
+    const o = typeof opts === 'string' ? { model: opts } : (opts || {});
     const clamp01 = (v) => Math.max(0, Math.min(1, v));
     const ease = (v) => { v = clamp01(v); return 1 - Math.pow(1 - v, 3); };
     cv.fillRect(0, 0, W, H, UI.bg);
-    // floor grid + neon ring glow under the car
-    for (let i = -10; i <= 10; i++)
-        cv.line(800 + i * 22, 330, 800 + i * 46, 505, 1, alpha('#116BBF', 0.16));
-    for (let i = 0; i < 8; i++)
-        cv.line(380, 336 + i * i * 3.4, 1220, 336 + i * i * 3.4, 1, alpha('#147ACA', 0.15));
-    // M stripes sweep in from the left, staggered, above the title
-    ['#0db9fd', '#1d4bc1', '#fa1d3b'].forEach((c, i) => {
-        const k = ease((t - i * 0.10) / 0.38);
-        if (k <= 0) return;
-        const x = 478 + i * 62 - (1 - k) * 520, w = 46 * k;
-        cv.fill([[x, 96], [x + w, 96], [x + w - 34, 158], [x - 34, 158]], alpha(c, 0.95));
+    // diagonal M bands behind the car + floor grid
+    ['#0562c2', '#1b3caa', '#b31b53'].forEach((c, i) => {
+        const x = 760 + i * 150;
+        cv.fill([[x, 0], [x + 110, 0], [x - 190, H], [x - 300, H]], alpha(c, 0.16));
     });
-    const titleK = ease((t - 0.18) / 0.4);
-    if (titleK > 0) {
-        uiNum(cv, 912 + (1 - titleK) * 60, 150, 'M JUDGE', 84,
-            alpha(UI.white, titleK));
-        cv.line(800 - 330 * titleK, 172, 800 + 330 * titleK, 172, 3,
-            alpha(UI.cyan, 0.8 * titleK));
+    for (let i = 0; i <= 24; i++)
+        cv.line(i * (W / 24), 448, 800 + (i * (W / 24) - 800) * 1.6, H, 1, alpha('#116BBF', 0.13));
+    for (let i = 0; i < 5; i++)
+        cv.line(0, 440 + i * i * 4.4, W, 440 + i * i * 4.4, 1, alpha('#147ACA', 0.13));
+    // front car slides in from the right
+    const carK = ease(t / 0.5);
+    const carW = 660, carH = 464, carX = 855 + (1 - carK) * 200, carY = 26 + (1 - carK) * 12;
+    if (!drawFrontImage(cv, carX, carY, carW, carH))
+        drawRingImage(cv, carX, carY + 110, carW, carW * 232 / 696);
+    // headlight flare near the end
+    const lampK = ease((t - 0.55) / 0.25);
+    if (lampK > 0) {
+        [0.17, 0.83].forEach((fx) => {
+            const lx = carX + carW * fx, ly = carY + carH * 0.53;
+            cv.line(lx - 150 * lampK, ly, lx + 150 * lampK, ly, 3, alpha('#9fdcff', 0.55 * lampK));
+            cv.circle(lx, ly, 26 * lampK, alpha('#9fdcff', 0.28 * lampK));
+            cv.circle(lx, ly, 11 * lampK, alpha('#ffffff', 0.9 * lampK));
+        });
     }
-    // car rises/fades in
-    const carK = ease((t - 0.25) / 0.45);
-    if (carK > 0) {
-        const y = 205 + (1 - carK) * 26;
-        if (!drawRingImage(cv, 452, y, 696, 232)) drawCarImage(cv, 452, y, 696, 232);
-        // headlights flare on near the end: twin white-blue bursts +
-        // beams spilling forward (left) from the nose
-        const lampK = ease((t - 0.62) / 0.22);
-        if (lampK > 0) {
-            [[634, y + 108]].forEach((pt) => {
-                cv.fill([[pt[0], pt[1] - 7], [pt[0] - 240 * lampK, pt[1] + 26],
-                    [pt[0] - 240 * lampK, pt[1] + 66], [pt[0], pt[1] + 9]],
-                    alpha('#bfe9ff', 0.13 * lampK));
-                cv.circle(pt[0], pt[1], 19 * lampK, alpha('#9fdcff', 0.30 * lampK));
-                cv.circle(pt[0], pt[1], 9 * lampK, alpha('#ffffff', 0.9 * lampK));
-                cv.circle(pt[0], pt[1], 6 * lampK, '#ffffff');
-            });
-            // tail-light glow answers at the rear
-            cv.circle(982, y + 124, 16 * lampK, alpha('#ff2e4d', 0.35 * lampK));
-            cv.circle(982, y + 124, 6 * lampK, alpha('#ff5d78', 0.9 * lampK));
-        }
+    // M stripes sweep in, staggered
+    ['#0db9fd', '#1d4bc1', '#fa1d3b'].forEach((c, i) => {
+        const k = ease((t - i * 0.09) / 0.4);
+        if (k <= 0) return;
+        const x = 110 + i * 62 - (1 - k) * 320;
+        cv.fill([[x + 34, 150], [x + 80, 150], [x + 46, 214], [x, 214]], alpha(c, 0.95 * k));
+    });
+    const titleK = ease((t - 0.15) / 0.4);
+    if (titleK > 0) {
+        uiNum(cv, 335 + (1 - titleK) * 50, 212, 'M JUDGE', 88,
+            alpha(UI.white, titleK), 'left');
+        cv.line(110, 242, 110 + 620 * titleK, 242, 2.5, alpha(UI.cyan, 0.8 * titleK));
+        const sub = !o.model || o.model === 'M8' ? 'M8 / F93 · GRAN COUPE' : o.model;
+        cv.text(sub, 420, 288, 30, alpha('#A7C1D7', titleK),
+            { align: 'center', font: 'barlow', spacing: 3 });
+    }
+    const promptK = ease((t - 0.45) / 0.3);
+    if (promptK > 0) {
+        cv.polyline([[282, 448], [268, 460], [282, 472]], 3.5, alpha(UI.cyan, promptK));
+        uiHe(cv, 430, 470, 'לחץ על המסך לפתיחה', 25, alpha('#CDD8E5', promptK));
+        if (o.demo) uiNum(cv, 110, 470, 'DEMO', 22, alpha(UI.cyan, promptK), 'left');
     }
 }
 
 const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
-    const ownChrome = state.mode === 0 || state.mode === 1 || state.mode === 3 || state.mode === 4 || state.mode === 5 || (state.mode === 2 && !state.gaugesSub &&
-        !state.misfirePage && !state.livePage);
-    if (!ownChrome) header(cv, state);
+    // every screen draws its own owner-spec chrome (0.26.0)
     DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);
 }
 
-module.exports = { draw, drawSplash, tabRects, gaugesRects, liveRects, settingsRects, discoveryRects, faultsRects, FAULTS_PER_PAGE, MODES, W, H };
+module.exports = { draw, drawSplash, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, FAULTS_PER_PAGE, MODES, W, H };
