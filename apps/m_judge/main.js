@@ -176,7 +176,7 @@ mgu.run({
          * polls: logic.js synthesises demo values instead. */
         const diagVals = {};       // PID key -> { v, t }
         const misfireVals = [null, null, null, null, null, null, null, null]; // cyl -> { v, t }
-        let diagLink = null, diagReader = null, diagTimer = null, diagIdx = 0, diagGen = 0, diagBusy = false;
+        let diagLink = null, diagReader = null, diagTimer = null, diagDelay = null, diagIdx = 0, diagGen = 0, diagBusy = false;
         let diagInit = null;   // init() promise, awaited before a scan (0.27.0)
         const DIAG_KEYS = ['chargeAir', 'mapKpa', 'baroKpa', 'fuelRailBar', 'lambda', 'voltage'];
         const freshDiag = () => {
@@ -249,6 +249,7 @@ mgu.run({
         });
         const setDiagPolling = guard('setDiagPolling', () => {
             if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
+            if (diagDelay) { clearTimeout(diagDelay); diagDelay = null; }
             diagGen++;
             if (diagLink && diagLink.cancel) diagLink.cancel();
             if (mode !== 2) return; // diagnostics only on Gauges + its sub-pages
@@ -262,8 +263,16 @@ mgu.run({
             if (diagReader) {
                 diagIdx = 0;
                 if (diagLink.wake) diagLink.wake();  // a fresh look at the screen retries
-                diagStep();
-                diagTimer = setInterval(diagStep, gaugesSub === 'live' ? 90 : gaugesSub === 'misfires' ? 700 : 300);
+                // 0.30.0: no TASU request inside the tab-press frame - the
+                // screen paints first, polling starts 900 ms later.
+                const gen = diagGen;
+                diagDelay = setTimeout(() => {
+                    diagDelay = null;
+                    if (gen !== diagGen || mode !== 2) return;
+                    diagStep();
+                    diagTimer = setInterval(diagStep,
+                        gaugesSub === 'live' ? 90 : gaugesSub === 'misfires' ? 700 : 300);
+                }, 900);
             }
         });
         setDiagPolling();   // app opens on Gauges: start PID polling
@@ -824,6 +833,13 @@ mgu.run({
             return pace;   // rest until the next paced frame (0.29.0)
         }));
 
+        // 0.30.0: pictures load in the background, staggered after the
+        // splash, never inside a tab-press frame (view.js preloadImage).
+        if (view.preloadImage) {
+            view.preloadImage('frontimage');
+            setTimeout(() => view.preloadImage('ringimage'), 1800);
+            setTimeout(() => view.preloadImage('rearimage'), 3200);
+        }
         log.info('M Judge started, model ' + model() + ', records ' + (saved ? 'loaded' : 'fresh'));
     },
 });

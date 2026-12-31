@@ -26,125 +26,76 @@
 const { visual, hasHebrew } = require('./hebrew');
 const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots, GAUGE_SIGNALS, visibleFaults } = require('./logic');
 const W = 1600, H = 520;
-/* Photoreal car picture (0.15.0): cropped from the owner reference render,
- * embedded in carimage.js (premultiplied RGBA, zlib+base64, lazy inflate).
- * Recorder path uses a GPU picture; software Canvas blends the same pixels. */
+/* Embedded car pictures (premultiplied RGBA, zlib+base64 in *image.js).
+ * 0.30.0 root cause of the Drift/Gauges freeze+jump in the car: the ring
+ * picture was 1044 px wide - over the renderer picture limit (1024 a side,
+ * kit/runtime/record.js makePicture) - so every Drift/Gauges frame killed
+ * renderd, which fell back to the small offset HMI image with the bottom
+ * bar (dead taps). Ring is now 696x232, and NO picture over 1024 is ever
+ * handed to the renderer. Loading is also off the tap path: require+inflate
+ * of a few hundred KB used to run synchronously inside the first frame
+ * after a tab press; now a picture loads in the background (staggered
+ * preload from main.js after the splash) and the screen draws its vector
+ * skeleton until the picture is ready, then it pops in. */
 let makePicture = null;
 try { makePicture = require('./kit/record').makePicture; }
 catch (e) { try { makePicture = require('../../kit/runtime/record').makePicture; } catch (e2) { /* software only */ } }
-let carPic = null, carRGBA = null;
-function carPixels() {
-    if (!carRGBA) {
-        const img = require('./carimage');
-        carRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
-        carRGBA.w = img.width; carRGBA.h = img.height;
-    }
-    return carRGBA;
+const imgStates = {};
+function imgState(name) {
+    return imgStates[name] || (imgStates[name] = { rgba: null, pic: null, loading: false, failed: false });
+}
+function preloadImage(name) {
+    const st = imgState(name);
+    if (st.rgba || st.loading || st.failed) return;
+    st.loading = true;
+    setTimeout(() => {
+        try {
+            const img = require('./' + name);
+            if (img.width > 1024 || img.height > 1024) { st.failed = true; st.loading = false; return; }
+            require('zlib').inflate(Buffer.from(img.data, 'base64'), (err, buf) => {
+                st.loading = false;
+                if (err || !buf || buf.length < img.width * img.height * 4) { st.failed = true; return; }
+                buf.w = img.width; buf.h = img.height;
+                st.rgba = buf;
+            });
+        } catch (e) { st.loading = false; st.failed = true; }
+    }, 0);
+}
+/* Synchronous load for PC preview/tests only (never called in the car). */
+function preloadImagesSync() {
+    ['carimage', 'ringimage', 'rearimage', 'frontimage'].forEach((name) => {
+        const st = imgState(name);
+        if (st.rgba) return;
+        try {
+            const img = require('./' + name);
+            const buf = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
+            buf.w = img.width; buf.h = img.height;
+            st.rgba = buf;
+        } catch (e) { st.failed = true; }
+    });
+}
+function drawImage(cv, name, x, y, w, h) {
+    const st = imgState(name);
+    if (!st.rgba) { preloadImage(name); return false; }
+    try {
+        if (cv.picture && makePicture) {
+            if (!st.pic) st.pic = makePicture(st.rgba.w, st.rgba.h, () => st.rgba);
+            cv.picture(st.pic, x, y, w, h, 0);
+            return true;
+        } else if (cv.drawPicture) {
+            cv.drawPicture(st.rgba, st.rgba.w, st.rgba.h, x, y, w, h, 1, null);
+            return true;
+        }
+    } catch (e) { /* vector skeleton stays */ }
+    return false;
 }
 function drawCarImage(cv, x, y, w, h) {
-    try {
-        if (cv.picture && makePicture) {
-            if (!carPic) { const px = carPixels(); carPic = makePicture(px.w, px.h, () => px); }
-            cv.picture(carPic, x, y, w, h, 0);
-        } else if (cv.drawPicture) {
-            const px = carPixels();
-            cv.drawPicture(px, px.w, px.h, x, y, w, h, 1, null);
-        } else { drawDriftCar3D(cv, x + w / 2, y + h / 2, 24, 0, 0, 1.24); }
-    } catch (e) { drawDriftCar3D(cv, x + w / 2, y + h / 2, 24, 0, 0, 1.24); }
+    if (!drawImage(cv, 'carimage', x, y, w, h))
+        drawDriftCar3D(cv, x + w / 2, y + h / 2, 24, 0, 0, 1.24);
 }
-
-/* Transparent M8 + neon ring (0.20.0, owner M-Judge-UI.zip): ringimage.js,
- * drawn 696x232 at x=452 y=194 exactly per the owner spec. */
-let ringPic = null, ringRGBA = null;
-function drawRingImage(cv, x, y, w, h) {
-    try {
-        if (!ringRGBA) {
-            const img = require('./ringimage');
-            ringRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
-            ringRGBA.w = img.width; ringRGBA.h = img.height;
-        }
-        if (cv.picture && makePicture) {
-            if (!ringPic) ringPic = makePicture(ringRGBA.w, ringRGBA.h, () => ringRGBA);
-            cv.picture(ringPic, x, y, w, h, 0);
-            return true;
-        } else if (cv.drawPicture) {
-            cv.drawPicture(ringRGBA, ringRGBA.w, ringRGBA.h, x, y, w, h, 1, null);
-            return true;
-        }
-    } catch (e) { /* fall through */ }
-    return false;
-}
-
-/* Transparent M8 rear view (0.22.0, owner M-Judge-Launch.zip):
- * rearimage.js, drawn 336x224 at x=632 y=192 per the ZIP spec. */
-let rearPic = null, rearRGBA = null;
-function drawRearImage(cv, x, y, w, h) {
-    try {
-        if (!rearRGBA) {
-            const img = require('./rearimage');
-            rearRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
-            rearRGBA.w = img.width; rearRGBA.h = img.height;
-        }
-        if (cv.picture && makePicture) {
-            if (!rearPic) rearPic = makePicture(rearRGBA.w, rearRGBA.h, () => rearRGBA);
-            cv.picture(rearPic, x, y, w, h, 0);
-            return true;
-        } else if (cv.drawPicture) {
-            cv.drawPicture(rearRGBA, rearRGBA.w, rearRGBA.h, x, y, w, h, 1, null);
-            return true;
-        }
-    } catch (e) { /* fall through */ }
-    return false;
-}
-
-/* Transparent M8 front view (0.26.0, owner 00-Start): frontimage.js,
- * silhouette-masked crop, premultiplied, lazy inflate like ring/rear. */
-let frontPic = null, frontRGBA = null;
-function drawFrontImage(cv, x, y, w, h) {
-    try {
-        if (!frontRGBA) {
-            const img = require('./frontimage');
-            frontRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
-            frontRGBA.w = img.width; frontRGBA.h = img.height;
-        }
-        if (cv.picture && makePicture) {
-            if (!frontPic) frontPic = makePicture(frontRGBA.w, frontRGBA.h, () => frontRGBA);
-            cv.picture(frontPic, x, y, w, h, 0);
-            return true;
-        } else if (cv.drawPicture) {
-            cv.drawPicture(frontRGBA, frontRGBA.w, frontRGBA.h, x, y, w, h, 1, null);
-            return true;
-        }
-    } catch (e) { /* fall through */ }
-    return false;
-}
-
-/* Full gauges background (0.18.0): the owner reference render itself -
- * header, tabs, gauges, car and buttons - with demo numbers painted
- * out (gaugesbg.js). Live values + arcs are drawn over it below. */
-let bgPic = null, bgRGBA = null;
-function bgPixels() {
-    if (!bgRGBA) {
-        const img = require('./gaugesbg');
-        bgRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
-        bgRGBA.w = img.width; bgRGBA.h = img.height;
-    }
-    return bgRGBA;
-}
-function drawGaugesBg(cv) {
-    try {
-        if (cv.picture && makePicture) {
-            if (!bgPic) { const px = bgPixels(); bgPic = makePicture(px.w, px.h, () => px); }
-            cv.picture(bgPic, 0, 0, W, H, 0);
-            return true;
-        } else if (cv.drawPicture) {
-            const px = bgPixels();
-            cv.drawPicture(px, px.w, px.h, 0, 0, W, H, 1, null);
-            return true;
-        }
-    } catch (e) { /* fall through to vector gauges */ }
-    return false;
-}
+const drawRingImage = (cv, x, y, w, h) => drawImage(cv, 'ringimage', x, y, w, h);
+const drawRearImage = (cv, x, y, w, h) => drawImage(cv, 'rearimage', x, y, w, h);
+const drawFrontImage = (cv, x, y, w, h) => drawImage(cv, 'frontimage', x, y, w, h);
 
 const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'יומן', 'גילוי', 'תקלות'];
 const C = {
@@ -983,7 +934,7 @@ function drawDrift(cv, s) {
         });
     };
     drawSmoke(false);
-    if (!drawRingImage(cv, 420, 215, 760, 253)) drawCarImage(cv, 420, 215, 760, 253);
+    if (!drawRingImage(cv, 420, 215, 760, 253)) drawDriftCar3D(cv, 800, 341, 24, 0, 0, 1.24);
     drawSmoke(true);
 
     // left: signed angle gauge (negative = left), lateral G + history
@@ -1146,7 +1097,7 @@ function drawLaunch(cv, s) {
         }
         line(800 + sign * 294, 120, 800 + sign * 294, 497, c, 1, 0.45);
     });
-    if (!drawRearImage(cv, 632, 192, 336, 224)) drawCarImage(cv, 632, 192, 336, 224);
+    if (!drawRearImage(cv, 632, 192, 336, 224)) drawDriftCar3D(cv, 800, 304, 24, 0, 0, 1.24);
     // 0.24.0 drag-strip start lights, vertical tree left of the car (clear of
     // every number): ready/idle = red-red, running/done = green,
     // offline = all dim. Synced to the measurement state only.
@@ -1647,7 +1598,7 @@ function drawGauges(cv, s) {
     [392, 1208].forEach((x) => cv.line(x, 111, x, 507, 1, alpha(UI.cyan, 0.47)));
     for (let i = -10; i <= 10; i++) cv.line(800 + i * 20, 239, 800 + i * 40, 427, 1, alpha('#116BBF', 0.15));
     for (let i = 0; i < 10; i++) cv.line(412, 241 + i * i * 2.2, 1188, 241 + i * i * 2.2, 1, alpha('#147ACA', 0.14));
-    if (!drawRingImage(cv, 452, 194, 696, 232)) drawCarImage(cv, 452, 194, 696, 232);
+    if (!drawRingImage(cv, 452, 194, 696, 232)) drawDriftCar3D(cv, 800, 310, 24, 0, 0, 1.24);
     cv.line(800, 112, 800, 202, 1.5, alpha(UI.cyan, 0.66));
     // 0.24.0 selectable signals per gauge slot (tap cycles, saved)
     const slots = normalizeGaugeSlots(s.settings && s.settings.gaugeSlots)
@@ -2036,7 +1987,7 @@ function drawDiscovery(cv, s) {
     uiHe(cv, 800, 154, statusTxt, 19,
         d.phase === 'refused' ? '#FF617A' : running ? UI.gold : '#A7C1D7');
     // centre car + scan frame corners + moving scan line while running
-    if (!drawFrontImage(cv, 647, 162, 306, 215)) drawRingImage(cv, 600, 200, 400, 133);
+    drawFrontImage(cv, 647, 162, 306, 215);
     const fx = 618, fy = 158, fw = 364, fh = 224, cl = 34;
     [[fx, fy, 1, 1], [fx + fw, fy, -1, 1], [fx, fy + fh, 1, -1], [fx + fw, fy + fh, -1, -1]]
         .forEach((c) => {
@@ -2313,8 +2264,7 @@ function drawSplash(cv, t, opts) {
     // front car slides in from the right
     const carK = ease(t / 0.5);
     const carW = 660, carH = 464, carX = 855 + (1 - carK) * 200, carY = 26 + (1 - carK) * 12;
-    if (!drawFrontImage(cv, carX, carY, carW, carH))
-        drawRingImage(cv, carX, carY + 110, carW, carW * 232 / 696);
+    drawFrontImage(cv, carX, carY, carW, carH);
     // headlight flare near the end
     const lampK = ease((t - 0.55) / 0.25);
     if (lampK > 0) {
@@ -2429,4 +2379,4 @@ function registerTargets(cv, state) {
     }
 }
 
-module.exports = { draw, drawSplash, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, FAULTS_PER_PAGE, MODES, W, H };
+module.exports = { draw, drawSplash, preloadImage, preloadImagesSync, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, FAULTS_PER_PAGE, MODES, W, H };
