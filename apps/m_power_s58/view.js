@@ -63,7 +63,7 @@ function preloadImage(name) {
 }
 /* Synchronous load for PC preview/tests only (never called in the car). */
 function preloadImagesSync() {
-    ['carimage', 'ringimage', 'rearimage', 'frontimage'].forEach((name) => {
+    ['carimage', 'ringimage', 'rearimage', 'frontimage', 'splashimage'].forEach((name) => {
         const st = imgState(name);
         if (st.rgba) return;
         try {
@@ -96,6 +96,7 @@ function drawCarImage(cv, x, y, w, h) {
 const drawRingImage = (cv, x, y, w, h) => drawImage(cv, 'ringimage', x, y, w, h);
 const drawRearImage = (cv, x, y, w, h) => drawImage(cv, 'rearimage', x, y, w, h);
 const drawFrontImage = (cv, x, y, w, h) => drawImage(cv, 'frontimage', x, y, w, h);
+const drawSplashImage = (cv, x, y, w, h) => drawImage(cv, 'splashimage', x, y, w, h);
 
 const MODES = ['דריפט', 'לאנץ׳', 'שעונים', 'דיינו', 'יומן שיאים', 'גילוי', 'סריקת תקלות'];
 const C = {
@@ -2485,17 +2486,18 @@ function drawSplash(cv, t, opts) {
         cv.line(i * (W / 24), 448, 800 + (i * (W / 24) - 800) * 1.6, fullH, 1, alpha('#116BBF', 0.13));
     for (let i = 0; i < 5; i++)
         cv.line(0, 440 + i * i * 4.4, W, 440 + i * i * 4.4, 1, alpha('#147ACA', 0.13));
-    // front car slides in from the right
+    // 1.0.3 owner splash logo: black M4 front, yellow DRL (splashimage.js,
+    // cropped from the owner's photo) slides in from the right
     const carK = ease(t / 0.5);
-    const carW = 660, carH = 464, carX = 855 + (1 - carK) * 200, carY = 26 + (1 - carK) * 12;
-    drawFrontImage(cv, carX, carY, carW, carH);
+    const carW = 720, carH = 417, carX = 840 + (1 - carK) * 200, carY = 58 + (1 - carK) * 12;
+    drawSplashImage(cv, carX, carY, carW, carH);
     // headlight flare near the end
     const lampK = ease((t - 0.55) / 0.25);
     if (lampK > 0) {
-        [0.17, 0.83].forEach((fx) => {
-            const lx = carX + carW * fx, ly = carY + carH * 0.53;
-            cv.line(lx - 150 * lampK, ly, lx + 150 * lampK, ly, 3, alpha('#9fdcff', 0.55 * lampK));
-            cv.circle(lx, ly, 26 * lampK, alpha('#9fdcff', 0.28 * lampK));
+        [0.23, 0.77].forEach((fx) => {
+            const lx = carX + carW * fx, ly = carY + carH * 0.47;
+            cv.line(lx - 150 * lampK, ly, lx + 150 * lampK, ly, 3, alpha('#ffd34d', 0.55 * lampK));
+            cv.circle(lx, ly, 26 * lampK, alpha('#ffd34d', 0.28 * lampK));
             cv.circle(lx, ly, 11 * lampK, alpha('#ffffff', 0.9 * lampK));
         });
     }

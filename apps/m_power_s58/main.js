@@ -1042,7 +1042,8 @@ mgu.run({
         // 0.30.0: pictures load in the background, staggered after the
         // splash, never inside a tab-press frame (view.js preloadImage).
         if (view.preloadImage) {
-            view.preloadImage('frontimage');
+            view.preloadImage('splashimage'); // 1.0.3 splash logo first
+            setTimeout(() => view.preloadImage('frontimage'), 1200);
             setTimeout(() => view.preloadImage('ringimage'), 1800);
             setTimeout(() => view.preloadImage('rearimage'), 3200);
         }
