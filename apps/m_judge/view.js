@@ -53,6 +53,28 @@ function drawCarImage(cv, x, y, w, h) {
     } catch (e) { drawDriftCar3D(cv, x + w / 2, y + h / 2, 24, 0, 0, 1.24); }
 }
 
+/* Transparent M8 + neon ring (0.20.0, owner M-Judge-UI.zip): ringimage.js,
+ * drawn 696x232 at x=452 y=194 exactly per the owner spec. */
+let ringPic = null, ringRGBA = null;
+function drawRingImage(cv, x, y, w, h) {
+    try {
+        if (!ringRGBA) {
+            const img = require('./ringimage');
+            ringRGBA = require('zlib').inflateSync(Buffer.from(img.data, 'base64'));
+            ringRGBA.w = img.width; ringRGBA.h = img.height;
+        }
+        if (cv.picture && makePicture) {
+            if (!ringPic) ringPic = makePicture(ringRGBA.w, ringRGBA.h, () => ringRGBA);
+            cv.picture(ringPic, x, y, w, h, 0);
+            return true;
+        } else if (cv.drawPicture) {
+            cv.drawPicture(ringRGBA, ringRGBA.w, ringRGBA.h, x, y, w, h, 1, null);
+            return true;
+        }
+    } catch (e) { /* fall through */ }
+    return false;
+}
+
 /* Full gauges background (0.18.0): the owner reference render itself -
  * header, tabs, gauges, car and buttons - with demo numbers painted
  * out (gaugesbg.js). Live values + arcs are drawn over it below. */
@@ -975,8 +997,8 @@ function gaugesRects() {
         // 0.11.1: two sub-page buttons side by side in the bottom row,
         // left of the shrunken rpm panel (RTL: rpm at the right edge,
         // then מיספיירים, then לייב דאטה)
-        misfires: { x: 800, y: 443, w: 260, h: 59 },
-        live: { x: 521, y: 443, w: 261, h: 59 },
+        misfires: { x: 814, y: 430, w: 312, h: 76 },
+        live: { x: 474, y: 430, w: 312, h: 76 },
         back: { x: 48, y: 140, w: 340, h: 64 },
     };
 }
@@ -1189,30 +1211,148 @@ function ellipseArc(cv, cx, cy, rx, ry, frac, accent) {
     cv.circle(cx - rx, cy, 4, alpha(C.cyanSoft, 0.8));
 }
 
+/* Gauges screen (0.20.0): owner M-Judge-UI.zip spec, drawn vector-clean on
+ * 1600x520 - bg #02060B, turquoise #09DEFF, oil yellow #FFC12C, Barlow
+ * Condensed Bold Italic numbers (kit/runtime/fonts/barlow.json; temps
+ * 100px, gauge numbers 76px), Noto Sans Hebrew Bold labels, transparent
+ * M8 ring image 696x232 at x=452 y=194. Live values only; missing = dash,
+ * arcs/history only from real values (rolling history kept here). */
+const UI = { bg: '#02060B', head: '#050E1A', white: '#F7FAFF', cyan: '#09DEFF',
+    blue: '#83CBFF', gold: '#FFC12C', dim: '#CDD8E5' };
+const gaugeHist = { oil: [], cooler: [], t: 0 };
+function uiHe(cv, x, y, t, size, col) {
+    cv.text(visual(t), x, y, size, col || UI.white, { align: 'center', font: 'bold' });
+}
+function uiNum(cv, x, y, t, size, col, align) {
+    cv.text(t, x, y, size, col || UI.white, { align: align || 'center', font: 'barlow' });
+}
+function uiValue(cv, x, y, v, digits, unit, size, unitSize, unitCol, level) {
+    const missing = v === null || v === undefined || !isFinite(v);
+    const txt = missing ? '–' : Number(v).toFixed(digits);
+    const col = missing ? '#6f819c' : level === 'hot' ? C.red : level === 'warn' ? UI.gold : UI.white;
+    const a = cv.textWidth ? cv.textWidth(txt, size, { font: 'barlow' }) : size;
+    const b = cv.textWidth ? cv.textWidth(unit, unitSize, { font: 'barlow' }) : unitSize;
+    const gap = 12, end = x + (a - b - gap) / 2;
+    uiNum(cv, end, y, txt, size, col, 'right');
+    uiNum(cv, end + gap, y - 3, unit, unitSize, missing ? '#6f819c' : unitCol, 'left');
+}
+function uiStripes(cv, x, y) {
+    ['#0db9fd', '#1d4bc1', '#fa1d3b'].forEach((c, i) => {
+        const u = x + i * 17;
+        cv.fill([[u, y], [u + 14, y], [u + 1, y + 24], [u - 13, y + 24]], c);
+    });
+}
+function uiSide(cv, x, title, v, digits, unit, frac, caption, v2, digits2, unit2, history, lv, lv2) {
+    uiHe(cv, x, 128, title, 24);
+    const pt = (r, t) => [x - r * Math.cos(Math.PI * t), 286 - r * Math.sin(Math.PI * t)];
+    const arc = (t, col, w) => {
+        const n = Math.max(2, Math.ceil(120 * t)), pts = [];
+        for (let k = 0; k <= n; k++) pts.push(pt(128, k / n * t));
+        cv.polyline(pts, w, col);
+    };
+    arc(1, '#143650', 7);
+    if (v !== null && v !== undefined && isFinite(v) && frac !== null && frac !== undefined && isFinite(frac)) {
+        const f = Math.min(1, Math.max(0, frac));
+        arc(f, alpha(UI.cyan, 0.25), 13);
+        arc(f, UI.cyan, 7);
+        const e = pt(128, f);
+        cv.circle(e[0], e[1], 9, alpha(UI.cyan, 0.35));
+        cv.circle(e[0], e[1], 4, '#ffffff');
+    }
+    for (let j = 0; j <= 48; j++) {
+        const a = pt(136, j / 48), b = pt(j % 4 ? 141 : 148, j / 48);
+        cv.line(a[0], a[1], b[0], b[1], j % 4 ? 1 : 2, j % 4 ? '#2882A3' : '#9EE8FF');
+    }
+    uiValue(cv, x, 277, v, digits, unit, 76, 32, UI.cyan, lv);
+    cv.line(x - 167, 303, x + 167, 303, 1, alpha(UI.blue, 0.72));
+    uiHe(cv, x, 343, caption, 26);
+    uiValue(cv, x, 411, v2, digits2, unit2, 81, 34, UI.cyan, lv2);
+    cv.line(x - 151, 476, x + 151, 476, 1, alpha(UI.cyan, 0.38));
+    if (history && history.length) {
+        history.slice(-50).reverse().forEach((h, k) => {
+            if (isFinite(h)) {
+                const hh = 2 + 36 * Math.min(1, Math.max(0, h));
+                cv.fillRect(x + 145 - 6 * k, 474 - hh, 4, hh, UI.cyan);
+            }
+        });
+    }
+}
 function drawGauges(cv, s) {
     if (s.gaugesSub === 'misfires' || s.misfirePage) { drawMisfirePage(cv, s); return; }
     if (s.gaugesSub === 'live' || s.livePage) { drawLive(cv, s); return; }
     const g = s.gauges || {}, lv = g.levels || {};
-    const colOf = (level) => LEVEL_COL[level] || C.text;
-    if (!drawGaugesBg(cv)) { header(cv, s); }
-    // DEMO badge only when demo data (painted out of the background)
-    if (s.data && s.data.demo) {
-        cv.strokeRoundRect(218, 8, 84, 32, 6, 2, C.cyan);
-        cv.text('DEMO', 260, 31, 20, C.cyanSoft, { align: 'center', font: 'bold', spacing: 2 });
+    // rolling real history for the side waveforms (500ms samples)
+    const now = Date.now();
+    if (now - gaugeHist.t > 500) {
+        gaugeHist.t = now;
+        if (isFinite(g.oilPressureBar)) { gaugeHist.oil.push(g.oilPressureBar / 6); if (gaugeHist.oil.length > 50) gaugeHist.oil.shift(); }
+        if (isFinite(g.chargeAir)) { gaugeHist.cooler.push(g.chargeAir / 80); if (gaugeHist.cooler.length > 50) gaugeHist.cooler.shift(); }
     }
-    // live arcs over the static demo arcs
-    ellipseArc(cv, 200, 268, 137, 116,
-        g.boostBar === null || g.boostBar === undefined ? null : g.boostBar / 2.2, C.cyan);
-    ellipseArc(cv, 1396, 268, 134, 118, g.gearboxFrac, C.cyan);
-    // live values exactly where the demo numbers were in the render
-    bigValue(cv, fmt(g.boostBar, 2), 'bar', 194, 268, 76, colOf(lv.boostBar), C.cyan);
-    bigValue(cv, fmt(g.oilPressureBar, 1), 'bar', 187, 414, 78, colOf(lv.oilPressureBar), C.cyan);
-    bigValue(cv, fmt(g.coolant, 0), '°C', 623, 219, 100, colOf(lv.coolant), C.cyan);
-    bigValue(cv, fmt(g.oil, 0), '°C', 989, 219, 98, colOf(lv.oil), C.amber);
-    bigValue(cv, fmt(g.gearboxTemp, 0), '°C', 1386, 271, 78, colOf(lv.gearboxTemp), C.cyan);
-    bigValue(cv, fmt(g.chargeAir, 0), '°C', 1377, 412, 78, colOf(lv.chargeAir), C.cyan);
+    cv.fillRect(0, 0, W, H, UI.bg);
+    cv.fillRect(0, 0, W, 54, UI.head);
+    ['#0562c2', '#1b3caa', '#b31b53'].forEach((c, i) => {
+        const x = 715 + i * 75;
+        cv.fill([[x, 0], [x + 63, 0], [x + 16, 54], [x - 47, 54]], alpha(c, 0.27));
+    });
+    uiStripes(cv, 40, 15);
+    uiNum(cv, 158, 39, 'M8 / F93', 25, UI.white);
+    cv.line(238, 13, 238, 41, 1, alpha(UI.blue, 0.55));
+    if (s.data && s.data.demo) uiNum(cv, 305, 37, 'DEMO', 19, UI.cyan);
+    uiNum(cv, 1408, 40, 'M JUDGE', 35, UI.white);
+    uiStripes(cv, 1526, 15);
+    cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
+    const tabs = ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'], tab = W / 6;
+    tabs.forEach((t, i) => {
+        if (i) cv.line(i * tab, 65, i * tab, 88, 1, alpha(UI.blue, 0.52));
+        uiHe(cv, (i + 0.5) * tab, 85, t, 24, i === 3 ? UI.white : UI.dim);
+    });
+    cv.line(0, 98, W, 98, 1, alpha(UI.cyan, 0.45));
+    cv.line(824, 97, 1043, 97, 4, UI.cyan);
+    [392, 1208].forEach((x) => cv.line(x, 111, x, 507, 1, alpha(UI.cyan, 0.47)));
+    for (let i = -10; i <= 10; i++) cv.line(800 + i * 20, 239, 800 + i * 40, 427, 1, alpha('#116BBF', 0.15));
+    for (let i = 0; i < 10; i++) cv.line(412, 241 + i * i * 2.2, 1188, 241 + i * i * 2.2, 1, alpha('#147ACA', 0.14));
+    if (!drawRingImage(cv, 452, 194, 696, 232)) drawCarImage(cv, 452, 194, 696, 232);
+    cv.line(800, 112, 800, 202, 1.5, alpha(UI.cyan, 0.66));
+    uiHe(cv, 640, 126, 'נוזל קירור', 25);
+    uiHe(cv, 973, 126, 'שמן מנוע', 25);
+    uiValue(cv, 632, 207, g.coolant, 0, '°C', 100, 43, UI.cyan, lv.coolant);
+    uiValue(cv, 974, 207, g.oil, 0, '°C', 100, 43, UI.gold, lv.oil);
+    const icon = (x, y, pts, c, w) => {
+        for (let j = 1; j < pts.length; j++)
+            cv.line(x + pts[j - 1][0], y + pts[j - 1][1], x + pts[j][0], y + pts[j][1], w || 2.6, c);
+    };
+    icon(524, 106, [[0, 16], [0, 2], [3, 0], [6, 2], [6, 16], [10, 21], [8, 26], [3, 28], [-2, 26], [-4, 21], [0, 16]], UI.cyan);
+    for (let i = 0; i < 3; i++) cv.line(533, 111 + 5 * i, 539, 111 + 5 * i, 2, UI.cyan);
+    icon(504, 138, [[0, 1], [7, -2], [15, 1], [23, -2], [31, 1], [39, -2], [46, 1]], UI.cyan);
+    icon(840, 110, [[0, 6], [6, 1], [13, 5], [13, 10], [30, 10], [45, 5], [50, 9], [45, 8], [32, 22], [11, 22], [11, 13], [0, 6]], UI.gold);
+    cv.line(861, 111, 861, 120, 3, UI.gold);
+    cv.line(854, 111, 868, 111, 3, UI.gold);
+    cv.fill([[888, 123], [884, 130], [886, 133], [890, 133], [892, 130]], UI.gold);
+    uiSide(cv, 196, 'גדישה', g.boostBar, 2, 'bar',
+        isFinite(g.boostBar) ? g.boostBar / 2.2 : null,
+        'לחץ שמן', g.oilPressureBar, 1, 'bar',
+        g.oilHistory || gaugeHist.oil, lv.boostBar, lv.oilPressureBar);
+    uiSide(cv, 1404, 'שמן גיר', g.gearboxTemp, 0, '°C', g.gearboxFrac,
+        'טמפרטורת קולר', g.chargeAir, 0, '°C',
+        g.coolerHistory || gaugeHist.cooler, lv.gearboxTemp, lv.chargeAir);
+    [{ id: 'live', label: 'לייב דאטה', x: 474, col: UI.cyan },
+     { id: 'misfires', label: 'מיספיירים', x: 814, col: UI.blue }].forEach((b, i) => {
+        cv.roundRect(b.x, 430, 312, 76, 10, '#03162A');
+        cv.strokeRoundRect(b.x, 430, 312, 76, 10, 3, b.col);
+        icon(b.x + 27, 468, [[6, -9], [-3, 0], [6, 9]], b.col, 4);
+        uiHe(cv, b.x + (i ? 169 : 149), 464, b.label, 25);
+        uiHe(cv, b.x + 150, 491, 'לחץ לפתיחה', 19, b.col);
+        if (i) {
+            uiNum(cv, b.x + 85, 464, 'V8', 29, UI.white);
+            icon(b.x + 254, 455, [[0, 6], [6, 6], [11, 1], [26, 1], [31, 6], [37, 6], [37, 25], [31, 25], [26, 30], [11, 30], [6, 25], [0, 25], [0, 6]], b.col);
+            cv.line(b.x + 272, 450, b.x + 272, 456, 2, b.col);
+            cv.line(b.x + 265, 450, b.x + 279, 450, 2, b.col);
+            cv.line(b.x + 249, 464, b.x + 249, 476, 2, b.col);
+        } else {
+            icon(b.x + 247, 468, [[0, 0], [11, 0], [18, -17], [26, 15], [33, -5], [37, 0], [46, 0]], b.col, 3);
+        }
+    });
 }
-
 /* Live Data (0.11.0, sub-page inside Gauges since 0.11.1): full live table of every readable signal, grouped
  * הכל / מנוע / נהיגה / טמפרטורות / דלק ואוויר (filter chips, RTL),
  * 18 rows per page in 3 columns x 6 (first row top-right). Each cell:
