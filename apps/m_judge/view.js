@@ -1141,56 +1141,52 @@ function waveform(cv, x, y, w, accent, seed) {
     }
 }
 function bigValue(cv, value, unit, cx, y, size, col, accent) {
-    // big number with drop shadow + soft accent under-glow (3D depth),
-    // smaller coloured unit beside it
-    const txt = value, tx = cx - (unit ? 34 : 0);
-    cv.text(txt, tx + 3, y + 5, size, alpha('#000000', 0.75), { align: 'center', font: 'num' });
-    [[-3, 0], [3, 0], [0, 3]].forEach((o) =>
-        cv.text(txt, tx + o[0], y + o[1], size, alpha(accent, 0.16), { align: 'center', font: 'num' }));
-    cv.text(txt, tx, y, size, col, { align: 'center', font: 'num' });
-    cv.text(txt, tx, y - 2, size, alpha('#ffffff', 0.22), { align: 'center', font: 'num' });
+    // condensed extra-bold italic digits like the reference render
+    // (kit/runtime/fonts/numit.json), clean white, soft shadow only;
+    // cx is the digit centre, unit sits right after the digits
+    const txt = value;
+    cv.text(txt, cx + 2, y + 3, size, alpha('#000000', 0.65), { align: 'center', font: 'numit' });
+    cv.text(txt, cx, y, size, col, { align: 'center', font: 'numit' });
     if (unit) {
-        const tw = cv.textWidth ? cv.textWidth(txt, size, { font: 'num' }) : size * 1.7;
-        const ux = tx + tw / 2 + 12, us = Math.round(size * 0.38);
-        cv.text(unit, ux + 2, y + 3, us, alpha('#000000', 0.7), { align: 'left', font: 'bold' });
-        cv.text(unit, ux, y, us, accent, { align: 'left', font: 'bold' });
+        const tw = cv.textWidth ? cv.textWidth(txt, size, { font: 'numit' }) : size * 1.4;
+        const ux = cx + tw / 2 + 8, us = Math.round(size * 0.33);
+        cv.text(unit, ux + 1, y + 2, us, alpha('#000000', 0.6), { align: 'left', font: 'numit' });
+        cv.text(unit, ux, y, us, accent, { align: 'left', font: 'numit' });
     }
 }
 
 function ellipseArc(cv, cx, cy, rx, ry, frac, accent) {
-    // live arc over the reference image arc (elliptical, like the render):
-    // dark groove covers the static demo arc, gradient value arc on top
+    // reference-style gauge arc: thin glowing cyan value arc on a faint
+    // track, small ticks outside, white end dot (static arc inpainted out)
     const A0 = Math.PI, A1 = Math.PI * 2;
     const pts = (a0, a1, n, sx, sy) => ellipsePts(cx, cy, rx * (sx || 1), ry * (sy || 1), a0, a1, n);
-    [22, 15].forEach((w, i) =>
-        cv.polyline(pts(A0, A1, 56), w, alpha(accent, 0.05 + i * 0.04)));
-    cv.polyline(pts(A0, A1, 56), 13, '#081222');
-    cv.polyline(pts(A0, A1, 56, 0.965, 0.94), 2, alpha(C.cyanSoft, 0.18));
-    for (let i = 0; i <= 40; i++) {
-        const a = A0 + i / 40 * Math.PI, major = i % 5 === 0;
-        cv.line(cx + (rx + 9) * Math.cos(a), cy + (ry + 7) * Math.sin(a),
-            cx + (rx + (major ? 20 : 14)) * Math.cos(a),
-            cy + (ry + (major ? 15 : 11)) * Math.sin(a), major ? 2.5 : 1.5,
-            alpha(C.cyanSoft, major ? 0.8 : 0.35));
+    for (let i = 0; i <= 50; i++) {
+        const a = A0 + i / 50 * Math.PI, major = i % 5 === 0;
+        cv.line(cx + (rx + 8) * Math.cos(a), cy + (ry + 6) * Math.sin(a),
+            cx + (rx + (major ? 17 : 13)) * Math.cos(a),
+            cy + (ry + (major ? 13 : 10)) * Math.sin(a), major ? 2 : 1.2,
+            alpha(C.cyanSoft, major ? 0.75 : 0.32));
     }
+    cv.polyline(pts(A0, A1, 56), 7, alpha('#123a56', 0.85));
+    cv.polyline(pts(A0, A1, 56), 3, alpha('#1d5a80', 0.55));
     if (frac !== null && frac !== undefined && frac > 0) {
-        const f = Math.min(1, frac), segs = 36;
+        const f = Math.min(1, frac), segs = 40;
         const seg = (w, colFn) => {
             for (let i = 0; i < segs; i++) {
                 const t0 = i / segs * f, t1 = (i + 1) / segs * f;
                 cv.polyline(pts(A0 + t0 * Math.PI, A0 + t1 * Math.PI, 3), w, colFn(i / segs));
             }
         };
-        seg(18, (t) => alpha(mixHex(C.mDark, accent, t), 0.16));
-        seg(11, (t) => alpha(mixHex(C.blue, accent, t), 0.38));
-        seg(6.5, (t) => mixHex(C.blue, mixHex(accent, '#ffffff', 0.55), t));
+        seg(15, (t) => alpha(mixHex(C.mDark, accent, t), 0.14));
+        seg(9, (t) => alpha(mixHex(C.blue, accent, t), 0.32));
+        seg(5, (t) => mixHex('#0a7fd4', mixHex(accent, '#ffffff', 0.45), t));
         const ea = A0 + f * Math.PI;
         const ex = cx + rx * Math.cos(ea), ey = cy + ry * Math.sin(ea);
-        cv.circle(ex, ey, 12, alpha(accent, 0.18));
-        cv.circle(ex, ey, 7, alpha(accent, 0.38));
-        cv.circle(ex, ey, 4, '#ffffff');
+        cv.circle(ex, ey, 10, alpha(accent, 0.22));
+        cv.circle(ex, ey, 5.5, alpha(accent, 0.5));
+        cv.circle(ex, ey, 3.2, '#ffffff');
     }
-    cv.circle(cx - rx, cy, 5, alpha(C.cyanSoft, 0.55));
+    cv.circle(cx - rx, cy, 4, alpha(C.cyanSoft, 0.8));
 }
 
 function drawGauges(cv, s) {
@@ -1205,22 +1201,16 @@ function drawGauges(cv, s) {
         cv.text('DEMO', 260, 31, 20, C.cyanSoft, { align: 'center', font: 'bold', spacing: 2 });
     }
     // live arcs over the static demo arcs
-    ellipseArc(cv, 230, 280, 160, 118,
+    ellipseArc(cv, 200, 268, 137, 116,
         g.boostBar === null || g.boostBar === undefined ? null : g.boostBar / 2.2, C.cyan);
-    ellipseArc(cv, 1369, 280, 160, 118, g.gearboxFrac, C.cyan);
+    ellipseArc(cv, 1396, 268, 134, 118, g.gearboxFrac, C.cyan);
     // live values exactly where the demo numbers were in the render
-    bigValue(cv, fmt(g.boostBar, 2), 'bar', 264, 284, 80, colOf(lv.boostBar), C.cyan);
-    bigValue(cv, fmt(g.oilPressureBar, 1), 'bar', 234, 414, 76, colOf(lv.oilPressureBar), C.cyan);
-    bigValue(cv, fmt(g.coolant, 0), '°C', 692, 213, 92, colOf(lv.coolant), C.cyan);
-    bigValue(cv, fmt(g.oil, 0), '°C', 1019, 213, 92, colOf(lv.oil), C.amber);
-    bigValue(cv, fmt(g.gearboxTemp, 0), '°C', 1432, 284, 80, colOf(lv.gearboxTemp), C.cyan);
-    bigValue(cv, fmt(g.chargeAir, 0), '°C', 1399, 414, 76, colOf(lv.chargeAir), C.cyan);
-    // misfire alert dot on the image button (button itself is in the bg)
-    const mLevel = s.misfires && s.misfires.level;
-    if (mLevel === 'hot' || mLevel === 'warn') {
-        const mb = gaugesRects().misfires;
-        cv.circle(mb.x + 18, mb.y + 14, 8, mLevel === 'hot' ? C.red : C.gold);
-    }
+    bigValue(cv, fmt(g.boostBar, 2), 'bar', 194, 268, 76, colOf(lv.boostBar), C.cyan);
+    bigValue(cv, fmt(g.oilPressureBar, 1), 'bar', 187, 414, 78, colOf(lv.oilPressureBar), C.cyan);
+    bigValue(cv, fmt(g.coolant, 0), '°C', 623, 219, 100, colOf(lv.coolant), C.cyan);
+    bigValue(cv, fmt(g.oil, 0), '°C', 989, 219, 98, colOf(lv.oil), C.amber);
+    bigValue(cv, fmt(g.gearboxTemp, 0), '°C', 1386, 271, 78, colOf(lv.gearboxTemp), C.cyan);
+    bigValue(cv, fmt(g.chargeAir, 0), '°C', 1377, 412, 78, colOf(lv.chargeAir), C.cyan);
 }
 
 /* Live Data (0.11.0, sub-page inside Gauges since 0.11.1): full live table of every readable signal, grouped
