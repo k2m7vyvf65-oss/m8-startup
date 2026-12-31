@@ -1437,8 +1437,8 @@ function ellipseArc(cv, cx, cy, rx, ry, frac, accent) {
 const UI = { bg: '#02060B', head: '#050E1A', white: '#F7FAFF', cyan: '#09DEFF',
     blue: '#83CBFF', gold: '#FFC12C', dim: '#CDD8E5' };
 const gaugeHist = { oil: [], cooler: [], t: 0 };
-function uiHe(cv, x, y, t, size, col) {
-    cv.text(visual(t), x, y, size, col || UI.white, { align: 'center', font: 'bold' });
+function uiHe(cv, x, y, t, size, col, align) {
+    cv.text(visual(t), x, y, size, col || UI.white, { align: align || 'center', font: 'bold' });
 }
 function uiNum(cv, x, y, t, size, col, align) {
     cv.text(t, x, y, size, col || UI.white, { align: align || 'center', font: 'barlow' });
@@ -1459,6 +1459,70 @@ function uiStripes(cv, x, y) {
         cv.fill([[u, y], [u + 14, y], [u + 1, y + 24], [u - 13, y + 24]], c);
     });
 }
+
+/* Shared owner-spec chrome/cards (0.25.0 diary + discovery): same header,
+ * tabs, palette and type as gauges/drift/launch/faults. activeFromLeft is
+ * the index in the left-to-right tab list (faults 0 ... drift 5). */
+function uiChrome(cv, s, activeFromLeft) {
+    cv.fillRect(0, 0, W, H, UI.bg);
+    cv.fillRect(0, 0, W, 54, UI.head);
+    ['#0562c2', '#1b3caa', '#b31b53'].forEach((c, i) => {
+        const x = 715 + i * 75;
+        cv.fill([[x, 0], [x + 63, 0], [x + 16, 54], [x - 47, 54]], alpha(c, 0.27));
+    });
+    // faint floor grid, clean reference depth without clutter
+    for (let i = -10; i <= 10; i++)
+        cv.line(800 + i * 34, 470, 800 + i * 62, H, 1, alpha('#116BBF', 0.10));
+    uiStripes(cv, 40, 15);
+    uiNum(cv, 158, 39, 'M8 / F93', 25, UI.white);
+    cv.line(238, 13, 238, 41, 1, alpha(UI.blue, 0.55));
+    if (s.data && s.data.demo) uiNum(cv, 305, 37, 'DEMO', 19, UI.cyan);
+    uiNum(cv, 1408, 40, 'M JUDGE', 35, UI.white);
+    uiStripes(cv, 1526, 15);
+    cv.line(0, 54, W, 54, 1, alpha(UI.cyan, 0.42));
+    const tab = W / 6;
+    ['תקלות', 'גילוי', 'יומן', 'שעונים', 'לאנץ׳', 'דריפט'].forEach((t, i) => {
+        if (i) cv.line(i * tab, 65, i * tab, 88, 1, alpha(UI.blue, 0.52));
+        uiHe(cv, (i + 0.5) * tab, 85, t, 24, i === activeFromLeft ? UI.white : UI.dim);
+    });
+    cv.line(0, 98, W, 98, 1, alpha(UI.cyan, 0.45));
+    cv.line(activeFromLeft * tab + 28, 97, (activeFromLeft + 1) * tab - 28, 97, 4, UI.cyan);
+    cv.line(activeFromLeft * tab + 28, 93, (activeFromLeft + 1) * tab - 28, 93, 4, alpha(UI.cyan, 0.25));
+}
+function uiCard(cv, x, y, w, h, accent) {
+    cv.roundRect(x + 3, y + 5, w, h, 14, alpha('#000000', 0.45));
+    cv.roundRect(x, y, w, h, 14, '#07111D');
+    cv.roundRect(x + 1, y + 1, w - 2, Math.min(34, h - 2), 13, alpha('#12304A', 0.35));
+    cv.strokeRoundRect(x, y, w, h, 14, 5, alpha(accent, 0.10));
+    cv.strokeRoundRect(x, y, w, h, 14, 1.6, alpha(accent, 0.55));
+    cv.fillRect(x + 18, y, w - 36, 3, accent);
+}
+function uiTrophy(cv, cx, cy, r, col) {
+    cv.circle(cx, cy, r + 7, alpha(col, 0.13));
+    cv.circle(cx, cy, r + 7, alpha(col, 0.05));
+    cv.strokeRoundRect(cx - r - 7, cy - r - 7, (r + 7) * 2, (r + 7) * 2, r + 7, 1.5, alpha(col, 0.45));
+    const w = r * 0.95, top = cy - r * 0.72;
+    cv.fill([[cx - w / 2, top], [cx + w / 2, top], [cx + w * 0.34, cy + r * 0.18],
+        [cx - w * 0.34, cy + r * 0.18]], col);
+    cv.polyline([[cx - w / 2, top + 3], [cx - w * 0.78, top + r * 0.28],
+        [cx - w * 0.36, cy + r * 0.05]], 4, col);
+    cv.polyline([[cx + w / 2, top + 3], [cx + w * 0.78, top + r * 0.28],
+        [cx + w * 0.36, cy + r * 0.05]], 4, col);
+    cv.fillRect(cx - 3, cy + r * 0.16, 6, r * 0.34, col);
+    cv.fillRect(cx - w * 0.34, cy + r * 0.52, w * 0.68, 5, col);
+    star(cv, cx, cy - r * 0.28, r * 0.30, '#07111D');
+}
+function uiStars(cv, cx, cy, r, filled) {
+    for (let i = 0; i < 5; i++) {
+        const x = cx + (2 - i) * r * 2.35;
+        if (i < filled) {
+            star(cv, x, cy, r * 1.30, alpha(UI.gold, 0.22));
+            star(cv, x, cy, r, UI.gold);
+            star(cv, x, cy - r * 0.12, r * 0.52, '#FFF3C4');
+        } else star(cv, x, cy, r, '#1B2C42');
+    }
+}
+
 function uiSide(cv, x, title, v, digits, unit, frac, caption, v2, digits2, unit2, history, lv, lv2) {
     uiHe(cv, x, 128, title, 24);
     const pt = (r, t) => [x - r * Math.cos(Math.PI * t), 286 - r * Math.sin(Math.PI * t)];
@@ -1712,7 +1776,7 @@ function settingValueText(key, st) {
     return '--';
 }
 function stepperButton(cv, r, glyph, accent) {
-    cv.roundRect(r.x, r.y, r.w, r.h, 12, C.panelSoft);
+    cv.roundRect(r.x, r.y, r.w, r.h, 12, '#0A1B2E');
     cv.strokeRoundRect(r.x, r.y, r.w, r.h, 12, 2.5, alpha(accent, 0.8));
     neonText(cv, glyph, r.x + r.w / 2, r.y + 42, 40, '#ffffff', accent,
         { align: 'center', font: 'bold' });
@@ -1720,124 +1784,165 @@ function stepperButton(cv, r, glyph, accent) {
 function drawSettings(cv, s) {
     const st = s.settings || {};
     const rects = settingsRects();
-    label(cv, 'הגדרות', 1504, 172, 38, C.cyanSoft, 'right');
-    label(cv, 'משקל כולל ' + fmtThousands(st.totalMassKg || 0) + ' ק״ג · ' +
-        fmtThousands(st.powerPerTonne || 0) + ' כ״ס לטון',
-        1504, 198, 22, C.gold, 'right');
+    uiChrome(cv, s, 2);
+    uiHe(cv, 1552, 142, 'הגדרות', 34, UI.white, 'right');
+    uiHe(cv, 1552, 170, 'משקל כולל ' + fmtThousands(st.totalMassKg || 0) + ' ק״ג · ' +
+        fmtThousands(st.powerPerTonne || 0) + ' כ״ס לטון', 21, UI.gold, 'right');
     const back = rects.back;
-    panel(cv, back.x, back.y, back.w, back.h, C.green);
-    neonText(cv, 'חזרה ליומן', back.x + back.w / 2, back.y + 40, 28,
-        '#ffffff', C.green, { align: 'center', font: 'bold' });
+    uiCard(cv, back.x, back.y, back.w, back.h, '#49F6B2');
+    uiHe(cv, back.x + back.w / 2, back.y + 39, 'חזרה ליומן', 27, UI.white);
     const reset = rects.reset;
-    panel(cv, reset.x, reset.y, reset.w, reset.h, C.red);
-    neonText(cv, 'איפוס לברירת מחדל', reset.x + reset.w / 2, reset.y + 40, 26,
-        '#ffffff', C.red, { align: 'center', font: 'bold' });
+    uiCard(cv, reset.x, reset.y, reset.w, reset.h, '#FF617A');
+    uiHe(cv, reset.x + reset.w / 2, reset.y + 39, 'איפוס לברירת מחדל', 25, UI.white);
     rects.rows.forEach((r, i) => {
-        const accent = SETTING_ROWS[i][2];
-        panel(cv, r.x, r.y, r.w, r.h, accent);
-        label(cv, SETTING_ROWS[i][1], r.x + r.w - 96, r.y + 34, 24, C.cyanSoft, 'right');
-        neonText(cv, settingValueText(r.key, st), r.x + r.w / 2, r.y + 68, 40,
-            '#ffffff', accent, { align: 'center', font: 'bold' });
+        const accent = [UI.gold, UI.cyan, '#49F6B2', '#FF9E3D', '#FF617A', '#B78CFF'][i];
+        uiCard(cv, r.x, r.y, r.w, r.h, accent);
+        uiHe(cv, r.x + r.w - 96, r.y + 31, SETTING_ROWS[i][1], 23, UI.dim, 'right');
+        const txt = settingValueText(r.key, st);
+        const m = txt.match(/^([\d, ]+?)\s+([^\d].*)$/);
+        if (m) {
+            uiNum(cv, r.x + r.w / 2 + 34, r.y + 68, m[1], 44, UI.white);
+            uiHe(cv, r.x + r.w / 2 - 58, r.y + 64, m[2], 21, accent);
+        } else uiHe(cv, r.x + r.w / 2, r.y + 66, txt, 36, UI.white);
         stepperButton(cv, r.minus, '-', accent);
         stepperButton(cv, r.plus, '+', accent);
     });
-    footer(cv, s, 'הגדרות נשמרות באפליקציה.', true);
+    uiHe(cv, 1552, 510, 'הגדרות נשמרות באפליקציה · שום דבר לא נכתב לרכב', 18, UI.dim, 'right');
 }
 
 function drawDiary(cv, s) {
     if (s.diarySub === 'settings' || s.settingsPage) { drawSettings(cv, s); return; }
-    const a = s.diary.allTime, ses = s.diary.session;
-    const cells = [
-        ['שיא 0–100', fmtTime(a.best0100) + ' שנ׳', fmtTime(ses.best0100) + ' שנ׳'],
-        ['שיא 100–200', fmtTime(a.best100200) + ' שנ׳', fmtTime(ses.best100200) + ' שנ׳'],
-        ['שיא דריפט', a.bestDriftScore + ' נק׳', ses.bestDriftScore + ' נק׳'],
-        ['כוכבי דריפט', a.bestDriftStars + ' / 5', ses.bestDriftStars + ' / 5'],
-        ['מהירות מרבית', fmt(a.maxSpeed, 0) + ' קמ״ש', fmt(ses.maxSpeed, 0) + ' קמ״ש'],
-        ['G לרוחב מרבי', fmt(a.maxGLat, 2) + ' g', fmt(ses.maxGLat, 2) + ' g'],
-        ['G לאורך מרבי', fmt(a.maxGLong, 2) + ' g', fmt(ses.maxGLong, 2) + ' g'],
-        ['סל״ד מרבי', fmt(a.maxRpm, 0), fmt(ses.maxRpm, 0)],
+    const a = (s.diary && s.diary.allTime) || {}, ses = (s.diary && s.diary.session) || {};
+    uiChrome(cv, s, 2);
+    const pink = '#FF47C8', green = '#49F6B2';
+    const hero = [
+        { title: 'שיא אישי 0–100', value: fmtTime(a.best0100), unit: 'שניות',
+          session: fmtTime(ses.best0100) + ' שנ׳', accent: pink },
+        { title: 'שיא אישי 100–200', value: fmtTime(a.best100200), unit: 'שניות',
+          session: fmtTime(ses.best100200) + ' שנ׳', accent: UI.cyan },
+        { title: 'שיא אישי דריפט', value: fmtThousands(a.bestDriftScore || 0), unit: 'נקודות',
+          session: fmtThousands(ses.bestDriftScore || 0) + ' נק׳', accent: UI.gold,
+          stars: a.bestDriftStars || 0 },
     ];
-    cells.forEach((cell, i) => {
-        // RTL grid: first cell at the top-right
-        const x = 48 + (3 - (i % 4)) * 382, y = 136 + Math.floor(i / 4) * 140;
-        panel(cv, x, y, 358, 128, i % 2 ? C.cyan : C.pink);
-        label(cv, cell[0], x + 334, y + 38, 24, C.cyanSoft, 'right');
-        cv.text(visual(cell[1]), x + 334, y + 92, 48, C.text, { align: 'right', font: 'bold' });
-        label(cv, 'נסיעה ' + cell[2], x + 334, y + 118, 20, C.faint, 'right');
+    hero.forEach((c, i) => {
+        const x = 24 + (2 - i) * 524, y = 116, w = 504, h = 154;
+        uiCard(cv, x, y, w, h, c.accent);
+        uiTrophy(cv, x + w - 58, y + 58, 27, c.accent);
+        uiHe(cv, x + w - 108, y + 42, c.title, 25, UI.white, 'right');
+        uiHe(cv, x + w - 108, y + 70, 'כל הזמנים', 18, UI.dim, 'right');
+        uiNum(cv, x + 238, y + 132, c.value, c.value.length > 6 ? 62 : 74, c.accent, 'right');
+        uiHe(cv, x + 258, y + 124, c.unit, 21, UI.dim, 'left');
+        if (c.stars !== undefined) uiStars(cv, x + 410, y + 128, 12, c.stars);
+        uiHe(cv, x + 24, y + 40, 'נסיעה ' + c.session, 19, UI.dim, 'left');
     });
-    // bottom strip (0.12.0): settings summary + הגדרות button (right, RTL)
+    const cells = [
+        ['כוכבי דריפט', String(a.bestDriftStars || 0), '/ 5', (ses.bestDriftStars || 0) + ' / 5', UI.gold, a.bestDriftStars || 0],
+        ['מהירות מרבית', fmt(a.maxSpeed, 0), 'קמ״ש', fmt(ses.maxSpeed, 0) + ' קמ״ש', UI.cyan],
+        ['G לרוחב מרבי', fmt(a.maxGLat, 2), 'g', fmt(ses.maxGLat, 2) + ' g', pink],
+        ['G לאורך מרבי', fmt(a.maxGLong, 2), 'g', fmt(ses.maxGLong, 2) + ' g', green],
+        ['סל״ד מרבי', fmtThousands(a.maxRpm || 0), 'סל״ד', fmtThousands(ses.maxRpm || 0), '#FF9E3D'],
+    ];
+    cells.forEach((c, i) => {
+        const x = 24 + (4 - i) * 313.6, y = 286, w = 297.6, h = 112;
+        uiCard(cv, x, y, w, h, c[4]);
+        uiTrophy(cv, x + w - 38, y + 38, 16, c[4]);
+        uiHe(cv, x + w - 70, y + 34, c[0], 21, UI.white, 'right');
+        uiNum(cv, x + 118, y + 86, c[1], c[1].length > 5 ? 40 : 48, UI.white, 'right');
+        uiHe(cv, x + 132, y + 80, c[2], 17, c[4], 'left');
+        uiHe(cv, x + 16, y + 102, 'נסיעה ' + c[3], 16, UI.dim, 'left');
+        if (c[5] !== undefined) uiStars(cv, x + w - 78, y + 84, 9, c[5]);
+    });
     const st = s.settings || {};
-    panel(cv, 48, 414, 1504, 50, C.purple);
+    uiCard(cv, 24, 414, 1552, 58, UI.cyan);
     const open = settingsRects().open;
-    cv.roundRect(open.x, open.y, open.w, open.h, 12, '#0a1830e6');
-    cv.strokeRoundRect(open.x, open.y, open.w, open.h, 12, 2.5, alpha(C.pink, 0.85));
-    neonText(cv, 'הגדרות', open.x + open.w / 2, open.y + 35, 28,
-        '#ffffff', C.pink, { align: 'center', font: 'bold' });
-    label(cv, (st.model || 'M8') + ' · משקל כולל ' + fmtThousands(st.totalMassKg || 0) +
+    cv.roundRect(open.x, open.y, open.w, open.h, 12, '#0A1B2E');
+    cv.strokeRoundRect(open.x, open.y, open.w, open.h, 12, 2, alpha(UI.gold, 0.85));
+    uiHe(cv, open.x + open.w / 2, open.y + 35, 'הגדרות', 27, UI.white);
+    uiHe(cv, 1176, 451, (st.model || 'M8') + ' · משקל כולל ' + fmtThousands(st.totalMassKg || 0) +
         ' ק״ג · ' + fmtThousands(st.powerHp || 0) + ' כ״ס · ' +
         fmtThousands(st.powerPerTonne || 0) + ' כ״ס לטון · הנעה ' + (st.driveHe || '--'),
-        1176, 447, 24, C.gold, 'right');
-    footer(cv, s, 'שיאי כל הזמנים נשמרים באפליקציה.');
+        23, UI.gold, 'right');
+    uiHe(cv, 1552, 510, 'שיאי כל הזמנים נשמרים באפליקציה', 18, UI.dim, 'right');
 }
 
 
-/* Signal Discovery (0.7.0): parked read-only scan. Top strip = status +
- * progress + start/stop button (tap rect exported for main.js); results in
- * two RTL columns (first 6 rows right, rest left), status pill per row:
- * נמצא green / חלקי gold / לא ענה red / ממתין dim. Summary code + the
- * photograph-and-send note at the bottom. Discovery wires nothing. */
+/* Signal Discovery (0.25.0 redesign): parked read-only scan, same owner
+ * chrome/cards as faults. Left summary (counts + progress + start/stop),
+ * right readable result rows: found / partial / missing / pending.
+ * Discovery wires nothing and writes nothing to the car. */
 const DISC_STATUS = {
-    found: ['נמצא', '#39ff88'], partial: ['חלקי', '#ffb347'],
-    missing: ['לא ענה', '#ff2e63'], pending: ['ממתין', '#a58fd6'],
+    found: ['נמצא', '#49F6B2'], partial: ['חלקי', '#FFC12C'],
+    missing: ['לא ענה', '#FF617A'], pending: ['ממתין', '#A7C1D7'],
 };
 function discoveryRects() {
-    return { button: { x: 48, y: 140, w: 300, h: 64 } };
+    return { button: { x: 48, y: 414, w: 292, h: 62 } };
 }
 function drawDiscovery(cv, s) {
     const d = s.discovery || { phase: 'idle', progress: 0, step: '', rows: [], code: '' };
     const running = d.phase === 'running';
-    panel(cv, 48, 138, 1504, 332, C.cyan);
-    // title + status (right, RTL), start/stop button (left)
-    label(cv, 'גילוי אותות - קריאה בלבד, בחניה', 1504, 176, 30, C.cyanSoft, 'right');
+    const rows = d.rows && d.rows.length ? d.rows : [];
+    const counts = { found: 0, partial: 0, missing: 0, pending: 0 };
+    rows.forEach((r) => { counts[DISC_STATUS[r.status] ? r.status : 'pending']++; });
+    const frac = Math.max(0, Math.min(1, d.progress || 0));
+    uiChrome(cv, s, 1);
+
+    // left summary card
+    uiCard(cv, 24, 116, 340, 388, UI.cyan);
+    uiHe(cv, 340, 152, 'סיכום סריקה', 27, UI.white, 'right');
+    uiNum(cv, 194, 232, String(rows.length || 12), 86, UI.white);
+    uiHe(cv, 194, 262, 'אותות נבדקים', 20, UI.dim);
+    [['found', 92], ['partial', 194], ['missing', 296]].forEach((it) => {
+        const st = DISC_STATUS[it[0]];
+        uiNum(cv, it[1], 330, String(counts[it[0]]), 48, st[1]);
+        uiHe(cv, it[1], 358, st[0], 19, st[1]);
+    });
+    if (counts.pending) uiHe(cv, 194, 390, 'ממתין ' + counts.pending, 19, UI.dim);
+    const btn = discoveryRects().button;
+    cv.roundRect(btn.x, btn.y, btn.w, btn.h, 12, running ? '#2A0E18' : '#06251F');
+    cv.strokeRoundRect(btn.x, btn.y, btn.w, btn.h, 12, 2.5,
+        alpha(running ? '#FF617A' : '#49F6B2', 0.9));
+    uiHe(cv, btn.x + btn.w / 2, btn.y + 41, running ? 'עצור סריקה' : 'התחל סריקה', 28, UI.white);
+    uiHe(cv, 194, 500, 'קריאה בלבד · בחניה', 18, UI.dim);
+
+    // right title / status / progress
+    uiHe(cv, 1552, 146, 'גילוי אותות', 32, UI.white, 'right');
     const statusTxt = d.phase === 'refused' ? 'עצור את הרכב כדי לסרוק'
-        : d.phase === 'confirm' ? 'אין אות מהירות - לחץ שוב לאישור שהרכב חונה'
+        : d.phase === 'confirm' ? 'אין אות מהירות · לחץ שוב לאישור שהרכב חונה'
         : running ? (d.step || 'סורק…')
-        : d.phase === 'done' ? 'הסריקה הסתיימה - צלם ושלח את התוצאות'
+        : d.phase === 'done' ? 'הסריקה הסתיימה · צלם ושלח את התוצאות'
         : d.phase === 'stopped' ? 'הסריקה נעצרה'
         : 'מנוע דולק, רכב חונה, ואז התחל סריקה';
-    label(cv, statusTxt, 1504, 210, 24,
-        d.phase === 'refused' ? C.red : running ? C.amber : C.dim, 'right');
-    const btn = discoveryRects().button;
-    panel(cv, btn.x, btn.y, btn.w, btn.h, running ? C.red : C.green);
-    neonText(cv, running ? 'עצור סריקה' : 'התחל סריקה', btn.x + btn.w / 2, btn.y + 43, 30,
-        '#ffffff', running ? C.red : C.green, { align: 'center', font: 'bold' });
-    // progress bar under the title, filling from the right (RTL)
-    const bx = 380, bw = 1124, by = 222, bh = 16;
-    cv.roundRect(bx, by, bw, bh, 8, '#12233dcc');
-    cv.strokeRoundRect(bx, by, bw, bh, 8, 2, alpha(C.cyan, 0.4));
-    const frac = Math.max(0, Math.min(1, d.progress || 0));
+    uiHe(cv, 1552, 178, statusTxt, 22,
+        d.phase === 'refused' ? '#FF617A' : running ? UI.gold : UI.dim, 'right');
+    const bx = 388, bw = 1060, by = 192, bh = 14;
+    cv.roundRect(bx, by, bw, bh, 7, '#12233D');
+    cv.strokeRoundRect(bx, by, bw, bh, 7, 1.5, alpha(UI.cyan, 0.45));
     if (frac > 0) {
         const fw = Math.max(bh, bw * frac);
-        cv.rampRect(bx + bw - fw, by, fw, bh, 8, [C.green, C.cyan, C.purple, C.pink], bx, bw);
+        cv.rampRect(bx + bw - fw, by, fw, bh, 7, ['#49F6B2', UI.cyan, '#B78CFF', '#FF47C8'], bx, bw);
     }
-    label(cv, Math.round(frac * 100) + '%', 364, by + 15, 22, C.cyanSoft, 'right');
-    // results: two columns, 6 rows each, first column at the right
-    const rows = d.rows && d.rows.length ? d.rows : [];
-    rows.forEach((r, i) => {
-        const colX = i < 6 ? 816 : 80, y = 262 + (i % 6) * 34;
+    uiNum(cv, 1510, by + 13, Math.round(frac * 100) + '%', 24, UI.cyan, 'right');
+
+    // 12 result rows, two RTL columns of six, dark cards + status pills
+    rows.slice(0, 12).forEach((r, i) => {
+        const col = i < 6 ? 0 : 1;
+        const x = col === 0 ? 972 : 388, y = 220 + (i % 6) * 44, w = 580, h = 38;
         const st = DISC_STATUS[r.status] || DISC_STATUS.pending;
-        label(cv, r.name, colX + 700, y, 23, C.text, 'right');
-        neonText(cv, st[0], colX + 470, y, 23, st[1], st[1], { align: 'right', font: 'bold' });
-        if (r.detail) {
-            cv.text(r.detail, colX + 355, y, 18, C.dim, { align: 'right', font: 'label' });
-        }
+        cv.roundRect(x, y, w, h, 9, '#07111D');
+        cv.strokeRoundRect(x, y, w, h, 9, 1.2, alpha(st[1], 0.42));
+        cv.fillRect(x + w - 5, y + 7, 4, h - 14, st[1]);
+        uiHe(cv, x + w - 18, y + 27, r.name, 20, UI.white, 'right');
+        cv.roundRect(x + 282, y + 6, 98, 26, 7, alpha(st[1], 0.16));
+        cv.strokeRoundRect(x + 282, y + 6, 98, 26, 7, 1.2, alpha(st[1], 0.65));
+        uiHe(cv, x + 331, y + 26, st[0], 18, st[1]);
+        if (r.detail) cv.text(r.detail, x + 264, y + 26, 16, UI.dim,
+            { align: 'right', font: 'label' });
+        else uiHe(cv, x + 264, y + 26, '—', 18, UI.dim, 'right');
     });
-    if (d.code) {
-        cv.text(d.code, 80, 458, 24, C.gold, { align: 'left', font: 'bold' });
-    }
-    label(cv, 'לא מחבר אוטומטית - החיבור בגרסה הבאה אחרי שתשלח תוצאות',
-        1504, 458, 20, C.faint, 'right');
-    footer(cv, s, 'סריקה מוגבלת ומנומסת, קריאה בלבד.', true);
+    if (!rows.length)
+        uiHe(cv, 970, 350, 'לחץ התחל סריקה כדי לבדוק אילו אותות עונים', 26, UI.dim);
+    if (d.code) uiNum(cv, 388, 500, d.code, 23, UI.gold, 'left');
+    uiHe(cv, 1552, 500, 'לא מחבר אוטומטית · החיבור אחרי שתשלח תוצאות', 18, UI.dim, 'right');
 }
 
 
@@ -2070,7 +2175,7 @@ function drawSplash(cv, t) {
 const DRAW = [drawDrift, drawLaunch, drawGauges, drawDiary, drawDiscovery, drawFaults];
 
 function draw(cv, state) {
-    const ownChrome = state.mode === 0 || state.mode === 1 || state.mode === 5 || (state.mode === 2 && !state.gaugesSub &&
+    const ownChrome = state.mode === 0 || state.mode === 1 || state.mode === 3 || state.mode === 4 || state.mode === 5 || (state.mode === 2 && !state.gaugesSub &&
         !state.misfirePage && !state.livePage);
     if (!ownChrome) header(cv, state);
     DRAW[state.mode] ? DRAW[state.mode](cv, state) : DRAW[0](cv, state);
