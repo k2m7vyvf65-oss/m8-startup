@@ -688,6 +688,17 @@ mgu.run({
             // page/jump (QR log + photos, 2026-12-31).
             if (ctx.hideButton) ctx.hideButton(btn);
         });
+        // 0.28.1: gauges sub-pages as HMI buttons too, short labels so the
+        // whole bar fits without scrolling. In the car (2026-12-31) nothing
+        // on Gauges was pressable: renderd drops (not on screen), the page
+        // falls back to the HMI image and canvas targets/taps never reach
+        // the app - only HMI bar buttons work there. Hidden where the kit
+        // runs the screen, like the mode buttons.
+        [['BTN_LIVE', 'live'], ['BTN_MISFIRES', 'misfires'], ['BTN_SELECT', 'selection']]
+            .forEach(([btn, sub]) => {
+                if (ui.onClick) ui.onClick(btn, guard('subButton', () => setGaugesSub(sub)));
+                if (ctx.hideButton) ctx.hideButton(btn);
+            });
         if (ctx.onTap) {
             ctx.onTap(guard('tap', (x, y) => {
                 if (!splashDone) { splashDone = true; return; }
