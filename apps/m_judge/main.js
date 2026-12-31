@@ -1,0 +1,636 @@
+'use strict';
+/**
+ * M Judge - six performance modes in one app for BMW M cars on iDrive 7
+ * (M2/M3/M4/M5/M8, X3 M/X4 M/X5 M/X6 M where the signals exist):
+ *   1. Drift Judge   GTA6-style drift screen: estimated angle from lateral
+ *                    G + speed, points x multiplier, bonuses, held-steady
+ *                    (estimates labelled as such; counter-steer --)
+ *   2. Launch Judge  automatic 0-100 / 100-200 km/h timing from speed
+ *   3. Track Gauges  rpm/gear, oil/coolant/charge-air/gearbox temps,
+ *                    boost, oil/fuel-rail pressure, lambda, knock
+ *                    (extra values via read-only OBD diagnostics, PIDs
+ *                    in logic.js TRACK_PIDS; unanswered -> --), plus a
+ *                    two sub-pages inside Gauges, buttons side by side
+ *                    in the bottom row: V8 misfires (read-only OBD
+ *                    service 06, monitor ids A2-A9, primary DME 0x12)
+ *                    and Live Data (full live table of every readable
+ *                    signal, OBD PIDs round-robin on DME 0x12 only
+ *                    while open, grouped, session min/max, freeze;
+ *                    missing values show --); חזרה לשעונים returns,
+ *                    switching sub-pages stops the other's polling
+ *   4. M Diary       session + all-time records, saved in the app data dir,
+ *                    plus הגדרות sub-page (model/weight/power/redline/drive
+ *                    steppers, persisted to m_judge_settings.json, synced
+ *                    with the app.json HMI settings last-change-wins)
+ *   5. Discovery     parked read-only signal scan (reports only)
+ *   6. Faults        read-only fault-code reading (never clears)
+ *
+ * Read-only: subscribes to vehicle signals, writes nothing to the car.
+ * Records persist in <dataDir>/m_judge_records.json (atomic write).
+ * Every callback is guarded: a throw here must never crash-loop the app
+ * (MainApp counts crashes and can uninstall a crashing app).
+ */
+const fs = require('fs');
+const path = require('path');
+const mgu = require('./kit/mgu');
+const Car = require('./kit/car');
+const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
+    TRACK_PIDS, pidBoostBar, MISFIRE_MIDS, misfireCountFromRecords,
+    DISCOVERY_CAP, DISCOVERY_PIDS, DISCOVERY_BITMAPS, decodeSupportedPids,
+    discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
+    discoverySummaryCode, demoDiscoveryRows, hex2,
+    faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults,
+    LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage } = require('./logic');
+const { Diag } = require('./kit/diag');
+const { ECU } = require('./kit/ecus');
+const { ReadOnlyDiag } = require('./kit/readonly-diag');
+const { DidReader } = require('./kit/dids');
+const view = require('./view');
+
+const W = view.W, H = view.H;
+const BUTTONS = ['BTN_DRIFT', 'BTN_LAUNCH', 'BTN_GAUGES', 'BTN_DIARY', 'BTN_DISCOVERY', 'BTN_FAULTS'];
+
+mgu.run({
+    async start(ctx) {
+        const { ui, settings, log } = ctx;
+        const guard = (name, fn) => function () {
+            try { return fn.apply(null, arguments); }
+            catch (e) { try { log.error(name + ': ' + (e && e.stack || e)); } catch (e2) { /* ignore */ } return null; }
+        };
+
+        /* ---------- persistent records ---------- */
+        const recordsFile = ctx.dataDir ? path.join(ctx.dataDir, 'm_judge_records.json') : null;
+        let saved = null;
+        if (recordsFile) {
+            try { saved = JSON.parse(fs.readFileSync(recordsFile, 'utf8')); }
+            catch (e) { saved = null; /* first run or unreadable: start fresh */ }
+        }
+        /* ---------- app settings (הגדרות, 0.12.0) ----------
+         * Persisted to <dataDir>/m_judge_settings.json (atomic write).
+         * First run seeds from the app.json HMI settings (model + mirrored
+         * weight/power/redline/drive); after that the in-app page wins and
+         * both sides sync last-change-wins (in-app taps write through to
+         * the HMI settings, HMI changes apply here). */
+        const settingsFile = ctx.dataDir ? path.join(ctx.dataDir, 'm_judge_settings.json') : null;
+        let savedSettings = null;
+        if (settingsFile) {
+            try { savedSettings = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); }
+            catch (e) { savedSettings = null; }
+        }
+        const SETTING_KEYS = ['model', 'weightKg', 'driverFuelKg', 'powerHp', 'redline', 'drive'];
+        const seedSettings = {};
+        SETTING_KEYS.forEach((k) => { try { seedSettings[k] = settings.get(k); } catch (e) { /* ignore */ } });
+        const judge = new Judge(saved, {
+            settings: savedSettings || seedSettings,
+            model: seedSettings.model,
+        });
+        const saveSettings = guard('saveSettings', () => {
+            if (!settingsFile) return;
+            const tmp = settingsFile + '.' + process.pid + '.tmp';
+            fs.writeFileSync(tmp, JSON.stringify(judge.settings, null, 1));
+            fs.renameSync(tmp, settingsFile);
+        });
+        let lastSave = 0;
+        const saveRecords = guard('saveRecords', (force) => {
+            if (!recordsFile || !judge.diary.dirty) return;
+            const now = Date.now();
+            if (!force && now - lastSave < 5000) return; // throttle: records change often while driving
+            lastSave = now;
+            const tmp = recordsFile + '.' + process.pid + '.tmp';
+            fs.writeFileSync(tmp, JSON.stringify(judge.diary.serialize()));
+            fs.renameSync(tmp, recordsFile);
+        });
+
+        /* ---------- car signals (read-only) ---------- */
+        const car = new Car(ctx, ['rpm', 'speed', 'accel', 'temps', 'gear', 'torque']);
+        const model = () => judge.settings.model;
+        let syncingSettings = false;
+        const applySettings = guard('applySettings', (next, syncHmi) => {
+            judge.setSettings(next);
+            // redline is display/demo only (demo drive rev limit), never sent to the car
+            car.setRedline(judge.settings.redline || MODELS[model()] || 7200);
+            saveSettings();
+            if (syncHmi && settings.set) {
+                syncingSettings = true;
+                try {
+                    SETTING_KEYS.forEach((k) => {
+                        if (settings.get(k) !== judge.settings[k]) {
+                            settings.set(k, judge.settings[k], 'app');
+                        }
+                    });
+                } catch (e) { log.error('settings sync: ' + e); }
+                syncingSettings = false;
+            }
+        });
+        applySettings(judge.settings, false);
+        if (settings.onChange) settings.onChange(guard('settingsChange', (key, value) => {
+            if (syncingSettings || SETTING_KEYS.indexOf(key) < 0) return;
+            if (judge.settings[key] === value) return;
+            if (key === 'model') {
+                // HMI model change loads that model's defaults, like in-app
+                const next = defaultSettings(value);
+                next.driverFuelKg = judge.settings.driverFuelKg;
+                applySettings(next, true);
+            } else {
+                const next = Object.assign({}, judge.settings);
+                next[key] = value;
+                applySettings(normalizeSettings(next), true);
+            }
+        }));
+
+        let mode = 2; // open on Track Gauges (0.8.0 default)
+        let gaugesSub = null; // Gauges sub-page: null | 'misfires' | 'live'
+        let diarySub = null;  // Diary sub-page: null | 'settings' (0.12.0)
+        const liveUi = { group: 'all', page: 0 }; // Live Data filter/page
+        let latest = judge.snapshot(Date.now());
+        car.onSample(guard('sample', (data, t) => {
+            latest = judge.feed(data, t);
+            saveRecords(false);
+        }), guard('sampleReset', () => { /* live<->demo switch: keep records, logic re-arms itself */ }));
+
+
+        /* ---------- read-only diagnostics (gauges PIDs + V8 misfires) ----------
+         * Polled only while the relevant screen is active, one request at
+         * a time (ReadOnlyDiag paces and enforces read-only):
+         *  - Gauges (mode 2): OBD service 01 PIDs round-robin ~3/sec,
+         *    values older than 5 s expire to --.
+         *  - Live sub-page (inside Gauges): all LIVE_PIDS round-robin (LIVE_POLL_ORDER,
+         *    fast values repeat), one request at a time on a ~90 ms tick,
+         *    900 ms timeout per PID; values feed judge.liveData with
+         *    session min/max. Misfire total is NOT polled here.
+         *  - Misfire sub-page (inside Gauges): OBD service 06 monitors A2-A9
+         *    (cylinders 1-8) on the primary DME 0x12, one monitor per
+         *    700 ms = a full 8-cylinder cycle every ~5.6 s; counts older
+         *    than 15 s expire to --. Twin-DME S63: 0x12 may only report
+         *    bank 1, so bank 2 can stay -- (UI footnote says so).
+         * Leaving the screen cancels queued requests. Demo mode never
+         * polls: logic.js synthesises demo values instead. */
+        const diagVals = {};       // PID key -> { v, t }
+        const misfireVals = [null, null, null, null, null, null, null, null]; // cyl -> { v, t }
+        let diagLink = null, diagReader = null, diagTimer = null, diagIdx = 0, diagGen = 0, diagBusy = false;
+        const DIAG_KEYS = ['chargeAir', 'mapKpa', 'baroKpa', 'fuelRailBar', 'lambda'];
+        const freshDiag = () => {
+            const now = Date.now(), out = {};
+            Object.keys(diagVals).forEach((k) => {
+                if (now - diagVals[k].t < 5000) out[k] = diagVals[k].v;
+            });
+            out.boostBar = pidBoostBar(out.mapKpa, out.baroKpa);
+            return out;
+        };
+        const freshMisfires = () => {
+            const now = Date.now();
+            return misfireVals.map((e) => (e && now - e.t < 15000 ? e.v : null));
+        };
+        const diagStep = guard('diagStep', async () => {
+            const gen = diagGen;
+            if (!diagReader || diagBusy) return;   // one request at a time, no queue backlog
+            if (latest.data && latest.data.demo) return;   // demo: no polling
+            diagBusy = true;
+            try { await diagStepInner(gen); } finally { diagBusy = false; }
+        });
+        const diagStepInner = guard('diagStepInner', async (gen) => {
+            if (mode === 2 && !gaugesSub) {
+                const key = DIAG_KEYS[diagIdx % DIAG_KEYS.length]; diagIdx++;
+                let v = null;
+                try { v = await diagReader.value(key, TRACK_PIDS[key]); }
+                catch (e) { v = null; }
+                if (gen !== diagGen) return;               // screen left meanwhile
+                if (typeof v === 'number' && isFinite(v)) {
+                    diagVals[key] = { v, t: Date.now() };
+                    judge.liveData.update(key, v, Date.now());
+                }
+                judge.diag = freshDiag();
+            } else if (mode === 2 && gaugesSub === 'live') {
+                const key = LIVE_POLL_ORDER[diagIdx % LIVE_POLL_ORDER.length]; diagIdx++;
+                let v = null;
+                try { v = await diagReader.value(key, LIVE_PIDS[key]); }
+                catch (e) { v = null; }
+                if (gen !== diagGen) return;               // screen left meanwhile
+                if (typeof v === 'number' && isFinite(v)) {
+                    const now = Date.now();
+                    judge.liveData.update(key, v, now);
+                    // share the gauge values so Gauges opens warm
+                    if (DIAG_KEYS.indexOf(key) >= 0) {
+                        diagVals[key] = { v, t: now };
+                        judge.diag = freshDiag();
+                    }
+                    if (key === 'mapKpa' || key === 'baroKpa') {
+                        const boost = pidBoostBar(
+                            diagVals.mapKpa && diagVals.mapKpa.v,
+                            diagVals.baroKpa && diagVals.baroKpa.v);
+                        if (boost !== null) judge.liveData.update('boostBar', boost, now);
+                    }
+                }
+            } else if (mode === 2 && gaugesSub === 'misfires') {
+                const cyl = diagIdx % MISFIRE_MIDS.length; diagIdx++;
+                let records = null;
+                try { records = await diagReader.monitor(0x12, MISFIRE_MIDS[cyl]); }
+                catch (e) { records = null; }
+                if (gen !== diagGen) return;               // screen left meanwhile
+                const count = misfireCountFromRecords(records);
+                if (count !== null) misfireVals[cyl] = { v: count, t: Date.now() };
+                judge.misfires = freshMisfires();
+                const known = judge.misfires.filter((x) => x !== null);
+                if (known.length) {
+                    judge.liveData.update('misfireTotal',
+                        known.reduce((a, x) => a + x, 0), Date.now());
+                }
+            }
+        });
+        const setDiagPolling = guard('setDiagPolling', () => {
+            if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
+            diagGen++;
+            if (diagLink && diagLink.cancel) diagLink.cancel();
+            if (mode !== 2) return; // diagnostics only on Gauges + its sub-pages
+            if (!diagLink) {
+                try {
+                    diagLink = new ReadOnlyDiag(ctx.signals, log);
+                    diagReader = new DidReader(diagLink, { ecu: 0x12 });
+                    diagLink.init().catch(guard('diagInit', () => {}));
+                } catch (e) { log.error('diag link: ' + e); diagLink = null; diagReader = null; }
+            }
+            if (diagReader) {
+                diagIdx = 0;
+                if (diagLink.wake) diagLink.wake();  // a fresh look at the screen retries
+                diagStep();
+                diagTimer = setInterval(diagStep, gaugesSub === 'live' ? 90 : gaugesSub === 'misfires' ? 700 : 300);
+            }
+        });
+        setDiagPolling();   // app opens on Gauges: start PID polling
+
+
+        /* ---------- Signal Discovery (mode 4) + Faults (mode 5) ----------
+         * Parked, explicit start, read-only, bounded. Discovery uses
+         * ReadOnlyDiag (0x22/0x01/0x06 only). Faults need UDS 19 02 /
+         * OBD 03+07, which ReadOnlyDiag does not whitelist, so they go
+         * through kit Diag behind faultRequestAllowed() - ONLY 19 02,
+         * 03, 07 pass; 14 clear and everything else is blocked in code.
+         * Leaving the screen stops the scan. Demo never asks the car. */
+        const discovery = { phase: 'idle', progress: 0, step: '', rows: discoveryRows(), code: '' };
+        const faults = { phase: 'idle', progress: 0, step: '', list: [], total: null, page: 0, units: 0 };
+        let scanStop = false, scanGen = 0, faultDiag = null;
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const ensureLink = () => {
+            if (!diagLink) {
+                try {
+                    diagLink = new ReadOnlyDiag(ctx.signals, log);
+                    diagReader = new DidReader(diagLink, { ecu: 0x12 });
+                    diagLink.init().catch(guard('diagInit', () => {}));
+                } catch (e) { log.error('diag link: ' + e); diagLink = null; diagReader = null; }
+            }
+            return diagLink;
+        };
+        const saveJson = guard('saveJson', (file, obj) => {
+            if (!ctx.dataDir) return;
+            const p = path.join(ctx.dataDir, file);
+            const tmp = p + '.' + process.pid + '.tmp';
+            fs.writeFileSync(tmp, JSON.stringify(obj, null, 1));
+            fs.renameSync(tmp, p);
+        });
+        const scanGate = (state) => {
+            // returns true when the scan may start; sets refused/confirm phase
+            if (latest.data && latest.data.demo) return true;
+            const gate = parkedCheck(latest.data && latest.data.speed);
+            if (gate === 'moving') { state.phase = 'refused'; state.progress = 0; return false; }
+            if (gate === 'unknown' && state.phase !== 'confirm') { state.phase = 'confirm'; return false; }
+            return true;
+        };
+        const scanAlive = (gen, state) => {
+            if (scanStop || gen !== scanGen) return false;
+            if (!(latest.data && latest.data.demo) && parkedCheck(latest.data && latest.data.speed) === 'moving') {
+                state.phase = 'refused'; return false;
+            }
+            return true;
+        };
+        const setRow = (key, status, detail) => {
+            const r = discovery.rows.filter((x) => x.key === key)[0];
+            if (r) { r.status = status; r.detail = detail || ''; }
+        };
+
+        const runDiscovery = guard('runDiscovery', async () => {
+            if (discovery.phase === 'running') { stopScans(); return; }
+            if (!scanGate(discovery)) return;
+            const gen = ++scanGen; scanStop = false;
+            discovery.phase = 'running'; discovery.progress = 0; discovery.code = '';
+            discovery.rows = discoveryRows();
+            const demo = !!(latest.data && latest.data.demo);
+            if (demo) {
+                const steps = ['מחפש יחידות…', 'בודק אותות נתמכים…', 'בודק PID…', 'בודק מיספיירים…'];
+                for (let i = 0; i < steps.length; i++) {
+                    if (!scanAlive(gen, discovery)) return;
+                    discovery.step = steps[i]; discovery.progress = (i + 1) / steps.length;
+                    await sleep(450);
+                }
+                discovery.rows = demoDiscoveryRows();
+                discovery.code = discoverySummaryCode(discovery.rows);
+                discovery.phase = 'done'; discovery.step = '';
+                return;
+            }
+            const link = ensureLink();
+            if (!link) { discovery.phase = 'stopped'; discovery.step = 'אין קישור אבחון'; return; }
+            link.wake();
+            let requests = 0;
+            const total = discoveryWorstCase([0x12, 0x13]);
+            const tick = (stepHe) => {
+                requests++;
+                discovery.step = stepHe;
+                discovery.progress = Math.min(1, requests / total);
+                return requests <= DISCOVERY_CAP && scanAlive(gen, discovery);
+            };
+            const report = { when: new Date().toISOString(), units: [], supported: {}, pids: {}, misfires: {} };
+            try {
+                if (!tick('מחפש יחידות…')) return;
+                const found = await link.discover();
+                const addrs = found ? Array.from(found.keys()) : [];
+                report.units = addrs.map((a) => ({ ecu: hex2(a), name: ECU[a] || '', sgbd: found.get(a) || '' }));
+                setRow('units', addrs.length ? 'found' : 'missing', addrs.length + ' units');
+                const engineUnits = [0x12].concat(addrs.indexOf(0x13) >= 0 ? [0x13] : []);
+                setRow('dme2', engineUnits.length > 1 ? 'found' : 'missing',
+                    engineUnits.length > 1 ? 'ECU 13' : 'ECU 13 not found');
+                setRow('gearboxTemp', addrs.indexOf(0x18) >= 0 ? 'partial' : 'missing',
+                    addrs.indexOf(0x18) >= 0 ? 'EGS 18 found, no DID' : 'EGS 18 not found');
+                setRow('oilPressure', 'missing', 'no candidate');
+                setRow('knock', 'missing', 'no candidate');
+                const supported = {};
+                for (const ecu of engineUnits) {
+                    supported[ecu] = new Set();
+                    for (const base of DISCOVERY_BITMAPS) {
+                        if (base > 0 && !supported[ecu].has(base)) break; // chain bit clear
+                        if (!tick('אותות נתמכים ECU ' + hex2(ecu) + '…')) return;
+                        const reply = await link.physical(ecu, 0x01, [base], 2500,
+                            (u) => (u[0] === 0x41 && u[1] === base) || (u[0] === 0x7F && u[1] === 0x01));
+                        if (reply && reply[0] === 0x41) {
+                            decodeSupportedPids(base, reply.slice(2, 6)).forEach((p) => supported[ecu].add(p));
+                        }
+                    }
+                    report.supported[hex2(ecu)] = Array.from(supported[ecu]).map(hex2);
+                }
+                const pidTargets = [
+                    [0x0F, 'chargeAir', (v) => Math.round(v) + 'C'],
+                    [0x23, 'fuelRail', (v) => Math.round(v) + 'bar'],
+                    [0x0E, 'timing', (v) => Math.round(v) + 'deg'],
+                ];
+                const lambdaPids = [0x24, 0x34, 0x44];
+                for (const ecu of engineUnits) {
+                    for (const pid of DISCOVERY_PIDS) {
+                        if (supported[ecu].size && !supported[ecu].has(pid)) continue;
+                        if (!tick('בודק PID ' + hex2(pid) + ' ECU ' + hex2(ecu) + '…')) return;
+                        const reply = await link.physical(ecu, 0x01, [pid], 2500,
+                            (u) => (u[0] === 0x41 && u[1] === pid) || (u[0] === 0x7F && u[1] === 0x01));
+                        const ok = reply && reply[0] === 0x41;
+                        const value = ok ? decodeDiscoveryPid(pid, reply.slice(2)) : null;
+                        report.pids[hex2(ecu) + ':' + hex2(pid)] =
+                            ok ? { raw: reply.slice(2).map(hex2).join(' '), value } : null;
+                        if (!ok || value === null) continue;
+                        const t = pidTargets.filter((x) => x[0] === pid)[0];
+                        if (t && ecu === 0x12) setRow(t[1], 'found', '12 PID ' + hex2(pid) + ' = ' + t[2](value));
+                        if (pid === 0x0B && ecu === 0x12) setRow('boost', 'found', '12 PID 0B = ' + Math.round(value) + 'kPa');
+                        if (lambdaPids.indexOf(pid) >= 0 && ecu === 0x12) {
+                            const cur = discovery.rows.filter((x) => x.key === 'lambda')[0];
+                            if (!cur || cur.status !== 'found') {
+                                setRow('lambda', 'found', '12 PID ' + hex2(pid) + ' = ' + value.toFixed(2));
+                            }
+                        }
+                    }
+                }
+                ['chargeAir', 'boost', 'fuelRail', 'lambda', 'timing'].forEach((key) => {
+                    const r = discovery.rows.filter((x) => x.key === key)[0];
+                    if (r && r.status === 'pending') setRow(key, 'missing', 'no answer');
+                });
+                for (let u = 0; u < engineUnits.length; u++) {
+                    const ecu = engineUnits[u];
+                    if (!tick('מיספיירים ECU ' + hex2(ecu) + '…')) return;
+                    let sup = null;
+                    try { sup = await diagReader.supported(ecu, 0xA0); } catch (e) { sup = null; }
+                    let answered = 0; const counts = [];
+                    for (const mid of MISFIRE_MIDS) {
+                        if (!tick('מיספיירים ECU ' + hex2(ecu) + ' ' + hex2(mid) + '…')) return;
+                        let records = null;
+                        try { records = await diagReader.monitor(ecu, mid); } catch (e) { records = null; }
+                        const count = misfireCountFromRecords(records);
+                        counts.push(count);
+                        if (count !== null) answered++;
+                    }
+                    report.misfires[hex2(ecu)] = { supported: sup, counts };
+                    setRow(u === 0 ? 'misfire1' : 'misfire2',
+                        answered === 8 ? 'found' : answered > 0 ? 'partial' : 'missing',
+                        hex2(ecu) + ' ' + answered + '/8 answered');
+                }
+                if (engineUnits.length < 2) setRow('misfire2', 'missing', 'no ECU 13');
+                discovery.progress = 1;
+                discovery.code = discoverySummaryCode(discovery.rows);
+                discovery.phase = 'done'; discovery.step = '';
+                report.rows = discovery.rows; report.code = discovery.code; report.requests = requests;
+                saveJson('m_judge_discovery.json', report);
+                log.info('discovery done ' + discovery.code + ' requests ' + requests);
+            } catch (e) {
+                if (gen === scanGen) { discovery.phase = 'stopped'; discovery.step = 'שגיאה בסריקה'; }
+                log.error('discovery: ' + (e && e.stack || e));
+            }
+        });
+
+        const faultRequest = async (ecu, sid, data) => {
+            if (!faultRequestAllowed(sid, data)) throw new Error('blocked fault request ' + sid);
+            if (!faultDiag) {
+                faultDiag = new Diag(ctx.signals, log);
+                faultDiag.quiet = true; faultDiag.busyMs = 100; faultDiag.busyLog = false;
+                await faultDiag.init();
+            }
+            const accept = sid === 0x19
+                ? (u) => (u[0] === 0x59 && u[1] === 0x02) || (u[0] === 0x7F && u[1] === 0x19)
+                : (u) => u[0] === (sid === 0x07 ? 0x47 : 0x43) || (u[0] === 0x7F && u[1] === sid);
+            return faultDiag.physical(ecu, sid, data, 3000, accept);
+        };
+
+        const runFaults = guard('runFaults', async () => {
+            if (faults.phase === 'running') { stopScans(); return; }
+            if (!scanGate(faults)) return;
+            const gen = ++scanGen; scanStop = false;
+            faults.phase = 'running'; faults.progress = 0; faults.list = [];
+            faults.total = null; faults.page = 0; faults.units = 0;
+            const demo = !!(latest.data && latest.data.demo);
+            if (demo) {
+                const steps = ['מחפש יחידות…', 'קורא תקלות ממחשב מנוע…', 'קורא תקלות מגיר…'];
+                for (let i = 0; i < steps.length; i++) {
+                    if (!scanAlive(gen, faults)) return;
+                    faults.step = steps[i]; faults.progress = (i + 1) / steps.length;
+                    await sleep(450);
+                }
+                faults.list = demoFaults();
+                faults.total = faults.list.length; faults.units = 18;
+                faults.phase = 'done'; faults.step = '';
+                return;
+            }
+            const link = ensureLink();
+            if (!link) { faults.phase = 'stopped'; faults.step = 'אין קישור אבחון'; return; }
+            link.wake();
+            try {
+                faults.step = 'מחפש יחידות…'; faults.progress = 0.03;
+                const found = await link.discover();
+                const addrs = (found ? Array.from(found.keys()) : []).slice(0, 40); // capped units
+                faults.units = addrs.length;
+                const report = { when: new Date().toISOString(), units: [], faults: [] };
+                for (let i = 0; i < addrs.length; i++) {
+                    if (!scanAlive(gen, faults)) return;
+                    const ecu = addrs[i];
+                    faults.step = 'קורא תקלות ECU ' + hex2(ecu) + '…';
+                    faults.progress = 0.05 + 0.95 * (i / Math.max(1, addrs.length));
+                    let list = null, via = '19 02';
+                    const reply = await faultRequest(ecu, 0x19, [0x02, 0xFF]).catch(() => null);
+                    list = parseDtcReport(reply);
+                    if (list === null && (ecu === 0x12 || ecu === 0x13)) {
+                        via = 'OBD 03/07';
+                        list = [];
+                        for (const sid of [0x03, 0x07]) {
+                            if (!scanAlive(gen, faults)) return;
+                            const r = await faultRequest(ecu, sid, []).catch(() => null);
+                            const parsed = parseObdDtcs(r, sid);
+                            if (parsed) list = list.concat(parsed);
+                        }
+                        if (!list.length && reply === null) list = null;
+                    }
+                    report.units.push({ ecu: hex2(ecu), name: ECU[ecu] || '', via, answered: list !== null, count: list ? list.length : null });
+                    if (list) {
+                        list.forEach((f) => {
+                            const row = { ecu, name: ECU[ecu] || '', code: f.code, raw: f.raw, status: f.status, statusHe: f.statusHe };
+                            faults.list.push(row); report.faults.push(row);
+                        });
+                    }
+                    await sleep(60);   // polite pacing between units
+                }
+                faults.total = faults.list.length;
+                faults.progress = 1; faults.phase = 'done'; faults.step = '';
+                report.total = faults.total;
+                saveJson('m_judge_faults.json', report);
+                log.info('faults done total ' + faults.total + ' units ' + faults.units);
+            } catch (e) {
+                if (gen === scanGen) { faults.phase = 'stopped'; faults.step = 'שגיאה בקריאה'; }
+                log.error('faults: ' + (e && e.stack || e));
+            }
+        });
+
+        const stopScans = guard('stopScans', () => {
+            scanStop = true; scanGen++;
+            if (diagLink && diagLink.cancel) diagLink.cancel();
+            if (discovery.phase === 'running') discovery.phase = 'stopped';
+            if (faults.phase === 'running') faults.phase = 'stopped';
+        });
+
+        /* ---------- mode switching: bar buttons + tap on the tabs ---------- */
+        const setMode = (i) => {
+            if (mode !== i && (mode === 4 || mode === 5)) stopScans();
+            mode = i;
+            gaugesSub = null;   // any top tab lands on the mode itself
+            diarySub = null;
+            setDiagPolling();
+        };
+        const setGaugesSub = (sub) => {
+            if (mode !== 2 && (mode === 4 || mode === 5)) stopScans();
+            mode = 2;
+            gaugesSub = sub;    // switching sub-pages restarts polling below
+            setDiagPolling();
+        };
+        BUTTONS.forEach((btn, i) => {
+            if (ui.onClick) ui.onClick(btn, guard('modeButton', () => setMode(i)));
+        });
+        if (ui.onClick) {
+            ui.onClick('BTN_MISFIRES', guard('misfireButton', () =>
+                setGaugesSub(gaugesSub === 'misfires' ? null : 'misfires')));
+            ui.onClick('BTN_LIVE', guard('liveButton', () =>
+                setGaugesSub(gaugesSub === 'live' ? null : 'live')));
+            ui.onClick('BTN_LIVE_FREEZE', guard('liveFreezeButton', () => {
+                judge.liveData.setFrozen(!judge.liveData.frozen, Date.now());
+            }));
+            ui.onClick('BTN_LIVE_RESET', guard('liveResetButton', () => judge.liveData.resetMinMax()));
+            ui.onClick('BTN_SCAN', guard('scanButton', () => { if (mode === 4) runDiscovery(); else setMode(4); }));
+            ui.onClick('BTN_FAULT_SCAN', guard('faultButton', () => { if (mode === 5) runFaults(); else setMode(5); }));
+        }
+        if (ctx.onTap) {
+            ctx.onTap(guard('tap', (x, y) => {
+                const rects = view.tabRects();
+                for (let i = 0; i < rects.length; i++) {
+                    const r = rects[i];
+                    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+                        setMode(i); return;
+                    }
+                }
+                const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+                if (mode === 2 && !gaugesSub && inRect(view.gaugesRects().misfires)) {
+                    setGaugesSub('misfires'); return;
+                }
+                if (mode === 2 && !gaugesSub && inRect(view.gaugesRects().live)) {
+                    setGaugesSub('live'); return;
+                }
+                if (mode === 2 && gaugesSub === 'misfires' && inRect(view.gaugesRects().back)) {
+                    setGaugesSub(null); return;
+                }
+                if (mode === 2 && gaugesSub === 'live') {
+                    const lr = view.liveRects();
+                    if (inRect(lr.back)) { setGaugesSub(null); return; }
+                    for (const chip of lr.chips) {
+                        if (inRect(chip)) { liveUi.group = chip.key; liveUi.page = 0; return; }
+                    }
+                    if (inRect(lr.freeze)) {
+                        judge.liveData.setFrozen(!judge.liveData.frozen, Date.now());
+                        return;
+                    }
+                    if (inRect(lr.reset)) { judge.liveData.resetMinMax(); return; }
+                    const pages = livePage(
+                        liveRowsForGroup(latest.live ? latest.live.rows : [], liveUi.group),
+                        liveUi.page).pages;
+                    if (inRect(lr.next)) { liveUi.page = Math.min(pages - 1, liveUi.page + 1); return; }
+                    if (inRect(lr.prev)) { liveUi.page = Math.max(0, liveUi.page - 1); return; }
+                }
+                if (mode === 3 && !diarySub && inRect(view.settingsRects().open)) {
+                    diarySub = 'settings'; return;
+                }
+                if (mode === 3 && diarySub === 'settings') {
+                    const sr = view.settingsRects();
+                    if (inRect(sr.back)) { diarySub = null; return; }
+                    if (inRect(sr.reset)) {
+                        applySettings(defaultSettings(judge.settings.model), true);
+                        return;
+                    }
+                    for (const row of sr.rows) {
+                        if (inRect(row.plus)) {
+                            applySettings(adjustSetting(judge.settings, row.key, 1), true);
+                            return;
+                        }
+                        if (inRect(row.minus)) {
+                            applySettings(adjustSetting(judge.settings, row.key, -1), true);
+                            return;
+                        }
+                    }
+                }
+                if (mode === 4 && inRect(view.discoveryRects().button)) { runDiscovery(); return; }
+                if (mode === 5) {
+                    const fr = view.faultsRects();
+                    if (inRect(fr.button)) { runFaults(); return; }
+                    const pages = Math.max(1, Math.ceil(faults.list.length / view.FAULTS_PER_PAGE));
+                    if (inRect(fr.next)) { faults.page = Math.min(pages - 1, faults.page + 1); return; }
+                    if (inRect(fr.prev)) { faults.page = Math.max(0, faults.page - 1); return; }
+                }
+            }));
+        }
+
+        /* ---------- render ---------- */
+        ctx.loop('MAIN', 10, guard('render', () => {
+            // refresh the snapshot clock so running timers tick between samples
+            latest = judge.snapshot(Date.now());
+            const cv = ctx.canvas(W, H);
+            view.draw(cv, {
+                mode, gaugesSub, diarySub, settingsPage: diarySub === 'settings',
+                misfirePage: gaugesSub === 'misfires',
+                livePage: gaugesSub === 'live', model: model(),
+                settings: latest.settings,
+                data: latest.data, drift: latest.drift, launch: latest.launch,
+                misfires: latest.misfires,
+                gauges: latest.gauges, live: latest.live, liveUi,
+                diary: latest.diary, discovery, faults,
+            });
+            return ui.image('MAIN_GFX', cv);
+        }));
+
+        log.info('M Judge started, model ' + model() + ', records ' + (saved ? 'loaded' : 'fresh'));
+    },
+});
