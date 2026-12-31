@@ -148,6 +148,21 @@ mgu.run({
         // Gauges; any tap / mode button skips it - never delays use.
         const splashT0 = Date.now();
         let splashDone = false;
+        let renderLoop = null;
+        // 0.41.0: splash exit must not depend on the render loop or on
+        // tap routing alone (car stuck on splash after the 0.40.0
+        // update, taps dead, only native Settings worked). Three
+        // independent exits: this timer, a full-screen target in
+        // drawSplash, and onTouch below. skipSplash also kicks the
+        // loop so the next frame is Gauges even if no renderer tick
+        // is coming.
+        const skipSplash = () => {
+            if (splashDone) return;
+            splashDone = true;
+            if (renderLoop && renderLoop.kick) renderLoop.kick();
+        };
+        setTimeout(skipSplash, 1700);
+        setTimeout(skipSplash, 3000); // watchdog, in case the first was lost
         let gaugesSub = null; // Gauges sub-page: null | 'misfires' | 'live' | 'selection' (0.26.0)
         let diarySub = null;  // Diary sub-page: null | 'settings' (0.12.0)
         const liveUi = { group: 'all', page: 0 }; // Live Data filter/page
@@ -809,7 +824,7 @@ mgu.run({
                 if (ctx.hideButton) ctx.hideButton(btn);
             });
         const handleTap = guard('tap', (x, y) => {
-                if (!splashDone) { splashDone = true; return; }
+                if (!splashDone) { skipSplash(); return; }
                 const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
                 const rects = view.tabRects();
                 for (let i = 0; i < rects.length; i++) {
@@ -907,6 +922,8 @@ mgu.run({
         if (ctx.onTouch) {
             let swipe = null;
             ctx.onTouch(guard('faultSwipe', (phase, x, y) => {
+                // 0.41.0: any finger on the splash opens the app at once
+                if (!splashDone) { if (phase === 1) skipSplash(); return true; }
                 const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
                 if (phase === 1) {
                     swipe = null;
@@ -976,7 +993,7 @@ mgu.run({
             : mode === 0 || mode === 1 ? 66
             : mode === 3 || (mode === 2 && (!gaugesSub || gaugesSub === 'live')) ? 100 : 200);
         let lastFrame = 0;
-        ctx.loop('MAIN', 2, guard('render', () => {
+        renderLoop = ctx.loop('MAIN', 2, guard('render', () => {
             const now = Date.now();
             const pace = frameMs();
             if (now - lastFrame < pace) return pace - (now - lastFrame);
@@ -992,9 +1009,10 @@ mgu.run({
             cv.extraUsed = true;
             const splashT = (now - splashT0) / 1600;
             if (!splashDone && splashT < 1) {
-                view.drawSplash(cv, splashT, { model: model(), fullH, demo: !!(latest.data && latest.data.demo) });
+                view.drawSplash(cv, splashT, { model: model(), fullH, onSkip: skipSplash, demo: !!(latest.data && latest.data.demo) });
             } else {
                 splashDone = true;
+                try {
                 view.draw(cv, {
                     mode, gaugesSub, diarySub, settingsPage: diarySub === 'settings',
                     misfirePage: gaugesSub === 'misfires',
@@ -1007,6 +1025,13 @@ mgu.run({
                     diary: latest.diary, discovery, faults,
                     dynoUi: { message: now < dynoUi.until ? dynoUi.message : '' },
                 });
+                } catch (e) {
+                    // 0.41.0: a draw throw must never leave the last
+                    // presented frame (the splash) frozen on screen:
+                    // send a plain backdrop frame and log, next frame retries.
+                    log.error('draw: ' + (e && e.stack || e));
+                    try { cv.fillRect(0, 0, W, fullH, '#02060B'); } catch (e2) { /* ignore */ }
+                }
             }
             const p = ui.image('MAIN_GFX', cv);
             if (p && p.catch) p.catch(() => {});

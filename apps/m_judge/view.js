@@ -2515,6 +2515,11 @@ function drawSplash(cv, t, opts) {
         cv.text(sub, 420, 288, 30, alpha('#A7C1D7', titleK),
             { align: 'center', font: 'barlow', spacing: 3 });
     }
+    // 0.41.0: the whole splash is one pressable target. Before this it
+    // registered NO target and relied only on ctx.onTap routing, which
+    // never fires when the renderer is not owning the screen - the car
+    // sat on the splash and taps did nothing (2026-12-31).
+    if (cv.target && o.onSkip) cv.target(0, 0, W, fullH, o.onSkip, 'splash-skip', 0);
     const promptK = ease((t - 0.45) / 0.3);
     if (promptK > 0) {
         cv.polyline([[282, 448], [268, 460], [282, 472]], 3.5, alpha(UI.cyan, promptK));
