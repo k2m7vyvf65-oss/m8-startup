@@ -419,6 +419,8 @@ class PetzaelJudge {
         this.maxSpeed = 0; this.distance = 0; this.score0 = 0;
         this.driftTotal = 0; this.multiplier = 1; this.liveAngle = 0;
         this.sawDrift = false; this.completedLap = null;
+        this.stopped = false; this.action = null; this.actionT = null;
+        this.startX = 0.551; this.startY = 0.849; // start flag, tap map to move
         this.resetCorners();
     }
     resetCorners() {
@@ -434,26 +436,57 @@ class PetzaelJudge {
         if (this.kind !== 'auto') return this.kind;
         return this.sawDrift ? 'drift' : 'lap';
     }
-    /* Manual start/finish line. First press starts; a press after at
-     * least 10 counted corners and 20 s finishes the lap. */
-    markStart(now) {
+    /* One התחל/עצור button. Idle -> start fresh (timer + corners reset).
+     * Running -> stop: a full lap (>=10 corners, >=20 s) finishes and can
+     * set the best; an early stop just freezes the timer, clearly stopped.
+     * Pressing התחל again always starts a clean new run. */
+    toggleStart(now) {
         const t = now || Date.now();
-        if (this.running && this.elapsed >= 20 && this.nextCorner > 10) {
-            this.running = false; this.completed = true;
-            this.lastLap = this.elapsed;
-            this.sectors[2] = this.elapsed - this.sectorMark;
-            this.newBest = this.bestLap === null || this.lastLap < this.bestLap;
-            if (this.newBest) this.bestLap = this.lastLap;
-            this.completedLap = this.lastLap;
-            return 'finish';
+        this.actionT = t;
+        if (this.running) {
+            this.running = false;
+            if (this.elapsed >= 20 && this.nextCorner > 10) {
+                this.completed = true; this.stopped = false;
+                this.lastLap = this.elapsed;
+                this.sectors[2] = this.elapsed - this.sectorMark;
+                this.newBest = this.bestLap === null || this.lastLap < this.bestLap;
+                if (this.newBest) this.bestLap = this.lastLap;
+                this.completedLap = this.lastLap;
+                this.action = 'finish';
+                return 'finish';
+            }
+            this.completed = false; this.stopped = true;
+            this.action = 'stop';
+            return 'stop';
         }
-        this.running = true; this.completed = false; this.newBest = false;
+        this.running = true; this.completed = false; this.stopped = false;
+        this.newBest = false;
         this.startT = t; this.elapsed = 0; this.distance = 0; this.maxSpeed = 0;
         this.sectors = [null, null, null]; this.sectorMark = 0;
         this.inCorner = false; this.cornerPeak = 0; this.cornerDrift = false;
         this.sawDrift = false; this.score0 = this.driftTotal;
         this.resetCorners();
+        this.action = 'start';
         return 'start';
+    }
+    markStart(now) { return this.toggleStart(now); }
+    /* Tap on the map moves the start point (normalised 0..1 over the
+     * track image). It does not start/stop the timer. */
+    setStartPoint(x, y) {
+        if (!isFinite(x) || !isFinite(y)) return null;
+        this.startX = clamp(x, 0.02, 0.98);
+        this.startY = clamp(y, 0.02, 0.98);
+        this.action = 'point'; this.actionT = Date.now();
+        return { x: this.startX, y: this.startY };
+    }
+    reset(now) {
+        this.running = false; this.completed = false; this.stopped = false;
+        this.elapsed = 0; this.sectors = [null, null, null]; this.sectorMark = 0;
+        this.inCorner = false; this.cornerPeak = 0; this.cornerDrift = false;
+        this.sawDrift = false; this.score0 = this.driftTotal; this.distance = 0;
+        this.resetCorners();
+        this.action = 'reset'; this.actionT = now || Date.now();
+        return 'reset';
     }
     feed(d, t, drift) {
         const dt = this.lastT === null ? 0 : clamp((t - this.lastT) / 1000, 0, 0.5);
@@ -507,7 +540,9 @@ class PetzaelJudge {
             distance: this.distance, liveAngle: this.liveAngle,
             score: Math.max(0, Math.round(this.driftTotal - this.score0)),
             multiplier: this.multiplier,
-            driftCount: driftCorners.length,
+            driftCount: driftCorners.length, stopped: this.stopped,
+            startX: this.startX, startY: this.startY, action: this.action,
+            actionAge: this.actionT === null || !now ? 99 : (now - this.actionT) / 1000,
             maxAngle: driftCorners.reduce((m, c) => Math.max(m, c.angle), 0),
         };
     }

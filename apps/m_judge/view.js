@@ -1053,12 +1053,17 @@ function driftSubRects() {
     };
 }
 function petzaelRects() {
-    const y = 462, h = 44, w = 228;
+    // One big התחל/עצור button (left, 588x62 - easy to hit in the car),
+    // kind buttons right; map = centre panel, tap moves the start point.
+    const y = 448, h = 62;
     return {
-        lap: { x: 1240 - w, y, w: w - 14, h },
-        drift: { x: 1240 - 2 * w, y, w: w - 14, h },
-        auto: { x: 1240 - 3 * w, y, w: w - 14, h },
-        mark: { x: 1240 - 4 * w, y, w: w - 14, h },
+        lap: { x: 1040, y, w: 200, h },
+        drift: { x: 828, y, w: 200, h },
+        auto: { x: 616, y, w: 200, h },
+        start: { x: 16, y, w: 588, h },
+        mark: { x: 16, y, w: 588, h },
+        map: { x: 266, y: 146, w: 974, h: 306 },
+        track: { x: 413, y: 150, w: 680, h: 298 },
     };
 }
 function drawDriftSubTabs(cv, active) {
@@ -1112,8 +1117,12 @@ function drawPetzael(cv, s) {
     }
     const T = (px, py) => [ix + (px - 108) / 951 * iw, iy + (py - 32) / 417 * ih];
     const corners = pz.corners || [];
-    // start flag by turn 1
-    const f = T(632, 386);
+    // movable start point (tap the map); default by turn 1
+    const sx = typeof pz.startX === 'number' ? pz.startX : 0.551;
+    const sy = typeof pz.startY === 'number' ? pz.startY : 0.849;
+    const f = [ix + sx * iw, iy + sy * ih];
+    cv.circle(f[0], f[1], 24, alpha(green, pz.action === 'point' && pz.actionAge < 2 ? 0.55 : 0.28));
+    cv.arc(f[0], f[1], 23, 25, 0, 360, green);
     for (let r2 = 0; r2 < 3; r2++) for (let c2 = 0; c2 < 4; c2++)
         cv.fillRect(f[0] + c2 * 7, f[1] - 26 + r2 * 7, 7, 7, (r2 + c2) % 2 ? '#000000' : '#ffffff');
     cv.circle(f[0], f[1], 7, green);
@@ -1157,9 +1166,11 @@ function drawPetzael(cv, s) {
         uiNum(cv, 72, y, v === null || v === undefined ? '--:--' : Number(v).toFixed(3),
             25, [green, UI.gold, pink][i]);
     });
-    if (pz.completed) uiHe(cv, 133, 438, 'הקפה הושלמה', 25, green);
+    if (pz.actionAge < 2.5 && pz.action === 'point') uiHe(cv, 133, 438, 'נקודת התחלה סומנה', 23, green);
+    else if (pz.completed) uiHe(cv, 133, 438, 'הקפה הושלמה', 25, green);
     else if (pz.running) uiHe(cv, 133, 438, 'פנייה הבאה ' + Math.min(17, pz.nextCorner || 1), 23, UI.gold);
-    else uiHe(cv, 133, 438, 'סמן התחלה בקו', 23, UI.dim);
+    else if (pz.stopped) uiHe(cv, 133, 438, 'עצור · לחץ התחל מחדש', 22, pink);
+    else uiHe(cv, 133, 438, 'לחץ התחל', 24, green);
 
     // right: drift summary / live
     const done = pz.completed;
@@ -1174,25 +1185,29 @@ function drawPetzael(cv, s) {
     uiNum(cv, 1330, 432, String(pz.driftCount || 0), 30, UI.white);
     uiHe(cv, 1548, 448 + 0, '', 1, UI.white, 'right');
 
-    // buttons below the track - never over it
+    // buttons below the track - never over it. One big התחל/עצור.
     const r = petzaelRects();
     const kind = pz.kind || 'auto';
     [['lap', 'הקפה', UI.cyan], ['drift', 'דריפט', pink], ['auto', 'אוטומטי', UI.gold]]
         .forEach((pair) => {
             const b = r[pair[0]], on = kind === pair[0];
-            if (on) cv.roundRect(b.x, b.y, b.w, b.h, 12, pair[2]);
-            else cv.strokeRoundRect(b.x, b.y, b.w, b.h, 12, 2, pair[2]);
-            uiHe(cv, b.x + b.w / 2, b.y + 30, pair[1], 26, on ? '#02060B' : pair[2]);
+            if (on) cv.roundRect(b.x, b.y, b.w, b.h, 14, pair[2]);
+            else cv.strokeRoundRect(b.x, b.y, b.w, b.h, 14, 2, pair[2]);
+            uiHe(cv, b.x + b.w / 2, b.y + 41, pair[1], 30, on ? '#02060B' : pair[2]);
         });
-    cv.strokeRoundRect(r.mark.x, r.mark.y, r.mark.w, r.mark.h, 12, 2, UI.white);
-    uiHe(cv, r.mark.x + r.mark.w / 2, r.mark.y + 30, 'סמן התחלה', 26, UI.white);
+    const sb = r.start;
+    cv.roundRect(sb.x, sb.y, sb.w, sb.h, 16, pz.running ? pink : green);
+    if (pz.actionAge < 1.5 && (pz.action === 'start' || pz.action === 'stop' || pz.action === 'finish'))
+        cv.strokeRoundRect(sb.x - 3, sb.y - 3, sb.w + 6, sb.h + 6, 18, 5, '#ffffff');
+    uiHe(cv, sb.x + sb.w / 2, sb.y + 44, pz.running ? 'עצור' : 'התחל', 40, '#02060B');
+    uiHe(cv, 753, 442, 'לחץ על המפה להזזת נקודת ההתחלה', 20, UI.dim);
     // legend
     [['עבר', green], ['דריפט', pink], ['עשן', '#aab4be']].forEach((pair, i) => {
         const cx = 1548 - i * 104;
         cv.circle(cx, 484, 8, pair[1]);
         uiHe(cv, cx - 14, 492, pair[0], 21, UI.white, 'right');
     });
-    uiHe(cv, 16, 492, 'בלי GPS · פניות לפי G · אומדן', 19, UI.dim, 'left');
+    uiHe(cv, 1256, 508, 'בלי GPS · אומדן', 16, UI.dim, 'left');
 }
 
 function drawLaunch(cv, s) {
@@ -2731,7 +2746,10 @@ function registerTargets(cv, state) {
             t(pr.lap, () => a.petzaelKind('lap'), 'petzael-lap');
             t(pr.drift, () => a.petzaelKind('drift'), 'petzael-drift');
             t(pr.auto, () => a.petzaelKind('auto'), 'petzael-auto');
-            t(pr.mark, () => a.petzaelMark(), 'petzael-mark');
+            t(pr.start, () => a.petzaelToggle(), 'petzael-start');
+            // NO map target: a target would swallow the tap and its
+            // coordinates; map taps fall through to main.js onTap, which
+            // moves the start point to exactly where the finger landed.
         }
     }
     if (mode === 2 && !sub) {

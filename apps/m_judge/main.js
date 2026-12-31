@@ -759,7 +759,9 @@ mgu.run({
             gaugesSub: guard('actGaugesSub', (sub) => setGaugesSub(sub)),
             driftSub: guard('actDriftSub', (sub) => { splashDone = true; mode = 0; driftSub = sub; }),
             petzaelKind: guard('actPetzaelKind', (k) => judge.petzael.setKind(k)),
-            petzaelMark: guard('actPetzaelMark', () => { judge.petzael.markStart(Date.now()); saveRecords(true); }),
+            petzaelToggle: guard('actPetzaelToggle', () => { judge.petzael.toggleStart(Date.now()); saveRecords(true); }),
+            petzaelMark: guard('actPetzaelMark', () => { judge.petzael.toggleStart(Date.now()); saveRecords(true); }),
+            petzaelPoint: guard('actPetzaelPoint', (x, y) => judge.petzael.setStartPoint(x, y)),
             slot: guard('actSlot', (si) => applySettings(cycleGaugeSlot(judge.settings, si), false)),
             selectionToggle: guard('actSelection', (key) =>
                 applySettings(toggleGaugeSignal(judge.settings, key), false)),
@@ -847,10 +849,15 @@ mgu.run({
                     if (inRect(sr.drift)) { actions.driftSub(null); return; }
                     if (driftSub === 'petzael') {
                         const pr = view.petzaelRects();
+                        const pad = (r, px, py) => x >= r.x - px && x <= r.x + r.w + px && y >= r.y - py && y <= r.y + r.h + py;
+                        if (pad(pr.start, 8, 8)) { actions.petzaelToggle(); return; }
                         if (inRect(pr.lap)) { actions.petzaelKind('lap'); return; }
                         if (inRect(pr.drift)) { actions.petzaelKind('drift'); return; }
                         if (inRect(pr.auto)) { actions.petzaelKind('auto'); return; }
-                        if (inRect(pr.mark)) { actions.petzaelMark(); return; }
+                        if (inRect(pr.map)) {
+                            actions.petzaelPoint((x - pr.track.x) / pr.track.w, (y - pr.track.y) / pr.track.h);
+                            return;
+                        }
                     }
                 }
                 if (mode === 2 && !gaugesSub) {
