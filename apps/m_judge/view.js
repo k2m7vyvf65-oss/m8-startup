@@ -2322,7 +2322,7 @@ function drawFaults(cv, s) {
         cv.roundRect(1574, trackY + (trackH - thumbH) * (page / (pages - 1)), 6, thumbH, 3, UI.cyan);
     }
     if (s.data && s.data.demo) he(1113, 494, 'נתוני הדגמה בלבד', 19, dim2);
-    if (pageList.length) he(1462, 494, 'לחץ על תקלה לפירוט', 20, UI.cyan);
+    if (pageList.length) he(1462, 494, 'לחץ על תקלה לפירוט · גלול באצבע לעמוד הבא', 20, UI.cyan);
 }
 
 

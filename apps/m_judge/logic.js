@@ -1533,6 +1533,18 @@ class Judge {
     }
 }
 
+/* 0.34.0 finger swipe between fault pages: a vertical drag past the
+ * threshold (and clearly more vertical than horizontal) turns one page -
+ * swipe up = next page, swipe down = previous page. Anything shorter or
+ * sideways returns null, so the gesture stays a tap (row -> detail card).
+ * Next/Prev buttons are unchanged. */
+function faultSwipePage(page, pages, dx, dy) {
+    if (!pages || pages < 2) return null;
+    if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.5) return null;
+    const next = Math.max(0, Math.min(pages - 1, (page || 0) + (dy < 0 ? 1 : -1)));
+    return next === (page || 0) ? null : next;
+}
+
 module.exports = {
     MODELS, MODEL_NAMES, MODEL_SPECS, SETTING_LIMITS,
     defaultSettings, normalizeSettings, adjustSetting, settingsState,
@@ -1548,7 +1560,7 @@ module.exports = {
     decodeSupportedPids, discoveryWorstCase, parkedCheck,
     decodeDiscoveryPid, discoveryRows, discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, formatDtc, dtcStatusHe, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
-    FAULT_STATUS_MASK, faultVisible, visibleFaults, faultDetail,
+    FAULT_STATUS_MASK, faultVisible, visibleFaults, faultDetail, faultSwipePage,
     LIVE_GROUPS, LIVE_PER_PAGE, LIVE_SIGNALS, LIVE_PIDS, LIVE_FAST, LIVE_POLL_ORDER,
     decodeLivePid, liveRowsForGroup, livePage, LiveData, demoLiveValues, demoLiveState,
 };

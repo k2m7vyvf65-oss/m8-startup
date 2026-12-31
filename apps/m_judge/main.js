@@ -40,7 +40,7 @@ const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
-    FAULT_STATUS_MASK, visibleFaults,
+    FAULT_STATUS_MASK, visibleFaults, faultSwipePage,
     LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage, cycleGaugeSlot, toggleGaugeSignal } = require('./logic');
 const { Diag } = require('./kit/diag');
 const { ECU } = require('./kit/ecus');
@@ -793,8 +793,7 @@ mgu.run({
                 if (ui.onClick) ui.onClick(btn, guard('subButton', () => setGaugesSub(sub)));
                 if (ctx.hideButton) ctx.hideButton(btn);
             });
-        if (ctx.onTap) {
-            ctx.onTap(guard('tap', (x, y) => {
+        const handleTap = guard('tap', (x, y) => {
                 if (!splashDone) { splashDone = true; return; }
                 const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
                 const rects = view.tabRects();
@@ -874,6 +873,60 @@ mgu.run({
                     if (inRect(fr.next)) { actions.faultsNext(); return; }
                     if (inRect(fr.prev)) { actions.faultsPrev(); return; }
                 }
+        });
+        if (ctx.onTap) ctx.onTap(handleTap);
+        /* 0.34.0 finger swipe between fault pages (owner request), in
+         * addition to the Next/Prev buttons which stay. ctx.onTouch takes
+         * the whole gesture only when the finger lands on the fault rows
+         * (list rows, or the detail card's left list) - everywhere else it
+         * returns false and the kit's tabs/targets/taps run as before.
+         * A vertical drag past the threshold turns one page (up = next,
+         * down = previous; on the detail card it moves the selection to
+         * that page) and suppresses the tap; a short press is handed to
+         * handleTap on release, so tapping a row still opens its detail. */
+        if (ctx.onTouch) {
+            let swipe = null;
+            ctx.onTouch(guard('faultSwipe', (phase, x, y) => {
+                const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+                if (phase === 1) {
+                    swipe = null;
+                    if (!splashDone || mode !== 5 || faults.phase === 'running') return false;
+                    const flist = visibleFaults(faults.list);
+                    const pages = Math.ceil(flist.length / view.FAULTS_PER_PAGE);
+                    if (pages < 2) return false;
+                    const fr = view.faultsRects();
+                    const detail = faults.selected !== null && faults.selected !== undefined && flist.length > 0;
+                    const rows = detail ? fr.detailRows : fr.rows;
+                    if (!rows.some(inRect)) return false;
+                    swipe = { x0: x, y0: y, done: false };
+                    return true;
+                }
+                if (!swipe) return false;
+                if (phase === 2) {
+                    if (!swipe.done) {
+                        const flist = visibleFaults(faults.list);
+                        const pages = Math.ceil(flist.length / view.FAULTS_PER_PAGE);
+                        const detail = faults.selected !== null && faults.selected !== undefined && flist.length > 0;
+                        const cur = detail
+                            ? Math.floor(Math.max(0, Math.min(faults.selected, flist.length - 1)) / view.FAULTS_PER_PAGE)
+                            : Math.max(0, Math.min(faults.page || 0, pages - 1));
+                        const next = faultSwipePage(cur, pages, x - swipe.x0, y - swipe.y0);
+                        if (next !== null) {
+                            swipe.done = true;
+                            if (detail) actions.faultsSelect(Math.min(flist.length - 1, next * view.FAULTS_PER_PAGE));
+                            else faults.page = next;
+                        }
+                    }
+                    return true;
+                }
+                if (phase === 3) {
+                    const wasSwipe = swipe.done;
+                    const tap = Math.abs(x - swipe.x0) < 30 && Math.abs(y - swipe.y0) < 30;
+                    swipe = null;
+                    if (!wasSwipe && tap) handleTap(x, y);
+                    return true;
+                }
+                return false;
             }));
         }
 
