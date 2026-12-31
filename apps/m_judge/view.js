@@ -1950,15 +1950,20 @@ function drawDyno(cv, s) {
     }
     cv.line(640, 424, 700, 424, 5, blue); uiHe(cv, 745, 433, 'כ״ס', 24, blue);
     cv.line(830, 424, 890, 424, 5, red); uiHe(cv, 950, 433, 'מומנט', 24, red);
-    // right: saved peak + mass
+    // right: saved peaks - hp (blue, right) + torque (red, left) + mass
     card(1130, 430, blue);
-    uiHe(cv, 1345, 162, 'שיא כ״ס שמור', 30, blue);
-    uiNum(cv, 1345, 292, String(Math.round(peakHp || 0)), 130, blue);
-    uiNum(cv, 1410, 340, Math.round(peakHp || 0) + ' hp', 28, blue, 'right');
-    uiNum(cv, 1425, 340, fmt(peakHpRpm, 0) + ' rpm', 28, yellow, 'left');
+    cv.line(1345, 140, 1345, 372, 1.5, alpha(UI.cyan, 0.35));
+    uiHe(cv, 1452, 162, 'שיא כ״ס שמור', 25, blue);
+    uiNum(cv, 1452, 292, String(Math.round(peakHp || 0)), 104, blue);
+    uiHe(cv, 1452, 338, 'כ״ס', 30, blue);
+    uiNum(cv, 1452, 372, fmt(peakHpRpm, 0) + ' rpm', 24, yellow);
+    uiHe(cv, 1238, 162, 'שיא מומנט שמור', 25, red);
+    uiNum(cv, 1238, 292, fmt(peakTq, 0), 104, red);
+    uiHe(cv, 1238, 338, 'קג״מ', 30, red);
+    uiNum(cv, 1238, 372, fmt(peakTqRpm, 0) + ' rpm', 24, yellow);
     const st = s.settings || {};
-    uiNum(cv, 1345, 382, fmt(st.weightKg, 0) + ' + ' + fmt(st.driverFuelKg, 0) + ' kg', 27, UI.dim);
-    uiHe(cv, 1345, 416, 'משקל מההגדרות · משוער', 24, UI.dim);
+    uiNum(cv, 1345, 402, fmt(st.weightKg, 0) + ' + ' + fmt(st.driverFuelKg, 0) + ' kg', 24, UI.dim);
+    uiHe(cv, 1345, 426, 'משקל מההגדרות · משוער', 20, UI.dim);
     // bottom results: peak hp (blue) + peak torque (red)
     cv.strokeRoundRect(500, 452, 600, 54, 12, 2.5, blue);
     uiHe(cv, 1030, 489, 'שיא כ״ס', 27, blue, 'right');
