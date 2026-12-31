@@ -1159,15 +1159,23 @@ function drawGauges(cv, s) {
     bigValue(cv, fmt(g.chargeAir, 0), '°C', 1392, 392, 72, colOf(lv.chargeAir), C.cyan);
     waveform(cv, 1232, 478, 320, C.cyan, 4.1);
 
-    /* CENTRE: coolant + engine oil over the car on its neon ring */
-    coolantIcon(cv, 514, 122, C.cyan);
-    label(cv, 'נוזל קירור', 632, 150, 27, C.text, 'center');
-    bigValue(cv, fmt(g.coolant, 0), '°C', 620, 224, 96, colOf(lv.coolant), C.cyan);
-    oilIcon(cv, 878, 130, C.amber);
-    label(cv, 'שמן מנוע', 992, 150, 27, C.text, 'center');
-    bigValue(cv, fmt(g.oil, 0), '°C', 980, 224, 96, colOf(lv.oil), C.amber);
-    cv.line(800, 132, 800, 210, 2, alpha(C.cyanSoft, 0.30));
-    drawCarImage(cv, 428, 190, 744, 243); // photo car + neon ring (reference)
+    /* CENTRE: coolant + engine oil over the car on its neon ring.
+     * 0.17.0: car drawn FIRST and a touch smaller, then glass readouts
+     * on top, so label + number + unit are fully readable with no
+     * overlap from the car body or the icons. */
+    drawCarImage(cv, 458, 202, 684, 223); // photo car + neon ring (reference)
+    [[448, C.cyan], [832, C.amber]].forEach((p) => {
+        cv.roundRect(p[0], 116, 320, 118, 14, '#020a14b8');
+        cv.strokeRoundRect(p[0], 116, 320, 118, 14, 5, alpha(p[1], 0.14));
+        cv.strokeRoundRect(p[0], 116, 320, 118, 14, 1.5, alpha(p[1], 0.45));
+    });
+    coolantIcon(cv, 492, 140, C.cyan);
+    label(cv, 'נוזל קירור', 624, 150, 28, C.text, 'center');
+    bigValue(cv, fmt(g.coolant, 0), '°C', 612, 222, 92, colOf(lv.coolant), C.cyan);
+    oilIcon(cv, 878, 142, C.amber);
+    label(cv, 'שמן מנוע', 1000, 150, 28, C.text, 'center');
+    bigValue(cv, fmt(g.oil, 0), '°C', 992, 222, 92, colOf(lv.oil), C.amber);
+    cv.line(800, 132, 800, 218, 2, alpha(C.cyanSoft, 0.30));
     // sub-page buttons under the car (reference)
     const mb = gaugesRects().misfires, lb = gaugesRects().live;
     const mLevel = s.misfires && s.misfires.level;
