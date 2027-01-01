@@ -1,5 +1,5 @@
 {
-  "description": "1.0.0 separate app for BMW 330i G20 (2020, B48 2.0 turbo, iDrive 7), exactly the M Power IL / S58 feature set: drift, Petzael circuit sub-tab, launch, track gauges, dyno, records diary, signal discovery and read-only fault scan with Hebrew detail and BMW raw fault code. Adapted for 330i: defaults 330i 258hp/1550kg RWD and 330i xDrive 258hp/1640kg AWD, redline 7000; ONE engine computer (0x12), 4-cylinder misfires via OBD service 06 A2-A5, no twin-DME/bank logic and no unverified enhanced misfire DIDs. Generic OBD PIDs, EGS gearbox-temp candidate and DME oil-pressure candidates are read-only and unverified until a 330i answers in Discovery; unanswered values show --. Black 330i G20 images on splash/drift/gauges/launch/discovery. Hebrew RTL, full screen, read-only: writes nothing to the car, never clears faults.",
+  "description": "1.0.1 launch power estimate fix (car report: 125 hp shown on a ~790 hp car): average engine power is now estimated from BOTH segments (0-100 and 100-200) as kinetic-energy gain/time plus aero/rolling losses grossed up for drivetrain loss, and the higher segment estimate wins so a slow/partial 0-100 cannot overwrite the 100-200 estimate. 1.0.0 separate app for BMW 330i G20 (2020, B48 2.0 turbo, iDrive 7), exactly the M Power IL / S58 feature set: drift, Petzael circuit sub-tab, launch, track gauges, dyno, records diary, signal discovery and read-only fault scan with Hebrew detail and BMW raw fault code. Adapted for 330i: defaults 330i 258hp/1550kg RWD and 330i xDrive 258hp/1640kg AWD, redline 7000; ONE engine computer (0x12), 4-cylinder misfires via OBD service 06 A2-A5, no twin-DME/bank logic and no unverified enhanced misfire DIDs. Generic OBD PIDs, EGS gearbox-temp candidate and DME oil-pressure candidates are read-only and unverified until a 330i answers in Discovery; unanswered values show --. Black 330i G20 images on splash/drift/gauges/launch/discovery. Hebrew RTL, full screen, read-only: writes nothing to the car, never clears faults.",
   "iconGlyph": "M",
   "id": "m_power_330",
   "loggingId": "MP33",
@@ -744,5 +744,5 @@
   },
   "title": "M Power IL 330",
   "vendor": "custom",
-  "version": "1.0.0"
+  "version": "1.0.1"
 }

@@ -568,18 +568,38 @@ class LaunchJudge {
         // best BEFORE the last finished run (0.22.0 launch screen: שיא קודם
         // + הפרש); seeded from diary all-time by Judge, kept until next run
         this.prevBest = { t0100: null, t100200: null };
-        // power estimate from settings total mass (0.12.0): average wheel
-        // power over a finished 0-100 = kinetic energy / time, in hp.
-        // Ignores drag/rolling/drivetrain losses, so it reads LOW vs the
-        // engine figure - labelled אומדן on screen, never a dyno claim.
+        // Average engine-power estimate from settings total mass over a
+        // finished segment: kinetic-energy gain / time + aero/rolling
+        // losses, grossed up for drivetrain loss. Both segments count and
+        // the HIGHER estimate wins: a slow/partial 0-100 (traffic, gentle
+        // start - car report 2027-01-01: 0-100 8.14 s showed 125 hp on a
+        // ~790 hp car whose 100-200 was 5.76 s) must not overwrite the
+        // 100-200 estimate, which is far less traction/launch limited.
+        // Still an average over the segment, below peak - labelled אומדן
+        // on screen, never a dyno claim.
         this.massKg = null;
         this.lastPowerHp = null;
+        this.powerHpByKind = { t0100: null, t100200: null };
     }
     setMass(kg) { const v = num(kg); this.massKg = v !== null && v > 0 ? v : null; }
-    _powerEstimate(seconds) {
+    _powerEstimate(v1Kmh, v2Kmh, seconds) {
         if (!this.massKg || !(seconds > 0)) return null;
-        const v = 100 / 3.6;                       // m/s at 100 km/h
-        return Math.round(0.5 * this.massKg * v * v / seconds / 735.5);  // W -> hp
+        const v1 = v1Kmh / 3.6, v2 = v2Kmh / 3.6;  // m/s
+        const keW = 0.5 * this.massKg * (v2 * v2 - v1 * v1) / seconds;
+        // losses averaged over the segment (constant-accel approx, same
+        // coefficients as the dyno estimate): rolling + aero
+        const rollW = this.massKg * 9.81 * 0.012 * (v1 + v2) / 2;
+        const aeroW = 0.42 * (Math.pow(v2, 4) - Math.pow(v1, 4)) / (4 * (v2 - v1));
+        // wheel -> engine: ~12% drivetrain loss
+        return Math.round((keW + rollW + aeroW) / 0.88 / 735.5);  // W -> hp
+    }
+    _recordPower(kind, v1Kmh, v2Kmh, seconds) {
+        const hp = this._powerEstimate(v1Kmh, v2Kmh, seconds);
+        if (hp === null) return;
+        this.powerHpByKind[kind] = hp;
+        const vals = [this.powerHpByKind.t0100, this.powerHpByKind.t100200]
+            .filter((x) => x !== null);
+        this.lastPowerHp = vals.length ? Math.max.apply(null, vals) : null;
     }
     _record(kind, seconds) {
         this.prevBest[kind] = this.best[kind];
@@ -607,7 +627,7 @@ class LaunchJudge {
             if (prev && prev.speed < 100 && speed >= 100) {
                 const secs = (crossingTime(prev, cur, 100) - this.run0.t0) / 1000;
                 events.push(this._record('t0100', secs));
-                this.lastPowerHp = this._powerEstimate(secs);
+                this._recordPower('t0100', 0, 100, secs);
                 this.run0 = null;
             } else if (elapsed > 15 || speed < this.run0.peak - 15 || (elapsed > 2.5 && speed < 10)) {
                 this.run0 = null; // aborted / creeping away, not a launch
@@ -620,7 +640,9 @@ class LaunchJudge {
         if (this.run100) {
             const elapsed = (t - this.run100.t0) / 1000;
             if (prev && prev.speed < 200 && speed >= 200) {
-                events.push(this._record('t100200', (crossingTime(prev, cur, 200) - this.run100.t0) / 1000));
+                const secs100 = (crossingTime(prev, cur, 200) - this.run100.t0) / 1000;
+                events.push(this._record('t100200', secs100));
+                this._recordPower('t100200', 100, 200, secs100);
                 this.run100 = null;
             } else if (elapsed > 25 || speed < 90) {
                 this.run100 = null;
