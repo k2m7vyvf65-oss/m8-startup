@@ -1264,6 +1264,21 @@ function visibleFaults(list) {
         String(a.raw || a.code || '').localeCompare(String(b.raw || b.code || '')));
 }
 
+/* New-faults window: identity of a fault across scans is ECU + raw BMW
+ * code (generic P-code kept as-is for OBD-only rows). Status is not part
+ * of the identity, so a known fault turning active is not "new" again.
+ * prev === null means no saved previous scan: first scan is the baseline
+ * and nothing pops up. Read-only comparison of already-read rows. */
+function faultKey(f) {
+    return ((f && f.ecu) || 0) + '|' + String((f && (f.raw || f.code)) || '');
+}
+function newFaults(prev, curr) {
+    if (!prev) return [];
+    const seen = {};
+    prev.forEach((f) => { seen[faultKey(f)] = 1; });
+    return visibleFaults(curr || []).filter((f) => !seen[faultKey(f)]);
+}
+
 /** Hebrew status label from a UDS DTC status byte (ISO 14229 bits). */
 function dtcStatusHe(status) {
     const s = status & 0xFF;
@@ -1977,7 +1992,7 @@ module.exports = {
     decodeSupportedPids, discoveryWorstCase, parkedCheck,
     decodeDiscoveryPid, discoveryRows, discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, formatDtc, dtcStatusHe, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
-    FAULT_STATUS_MASK, faultVisible, visibleFaults, faultDetail, faultSwipePage,
+    FAULT_STATUS_MASK, faultVisible, visibleFaults, faultKey, newFaults, faultDetail, faultSwipePage,
     LIVE_GROUPS, LIVE_PER_PAGE, LIVE_SIGNALS, LIVE_PIDS, LIVE_FAST, LIVE_POLL_ORDER,
     decodeLivePid, liveRowsForGroup, livePage, LiveData, demoLiveValues, demoLiveState,
 };

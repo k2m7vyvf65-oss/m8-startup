@@ -2372,6 +2372,10 @@ function faultsRects() {
         rows: [0, 1, 2, 3].map((i) => ({ x: 426, y: 218 + i * 59, w: 1140, h: 54 })),
         detailRows: [0, 1, 2, 3].map((i) => ({ x: 24, y: 116 + i * 80, w: 430, h: 70 })),
         back: { x: 24, y: 446, w: 430, h: 56 },
+        // new-faults window: permanent reopen button + popup buttons
+        newBtn: { x: 38, y: 466, w: 150, h: 38 },
+        newView: { x: 840, y: 390, w: 430, h: 54 },
+        newClose: { x: 330, y: 390, w: 260, h: 54 },
     };
 }
 const FAULTS_PER_PAGE = 4;
@@ -2452,7 +2456,7 @@ function drawFaultDetail(cv, s, f, list, page) {
     cv.fillRect(card.x + 18, card.y, card.w - 36, 3, UI.cyan);
     uiHe(cv, card.x + 38, card.y + 40, 'קוד תקלה', 21, dim2, 'left');
     uiNum(cv, card.x + 38, card.y + 96, d.displayCode || d.raw, 58, UI.gold, 'left');
-    uiNum(cv, card.x + 38, card.y + 128, (d.code && d.code !== d.raw ? d.code + '  ' : '') + 'ECU ' + d.ecu, 21, dim2, 'left');
+    uiNum(cv, card.x + 38, card.y + 128, 'ECU ' + d.ecu, 21, dim2, 'left'); // BMW code only, no generic P-code (owner)
     uiHe(cv, card.x + card.w - 40, card.y + 56, 'פירוט תקלה', 36, UI.cyan, 'right');
     const pill = { x: card.x + card.w - 240, y: card.y + 76, w: 200, h: 44 };
     cv.roundRect(pill.x, pill.y, pill.w, pill.h, 22,
@@ -2478,6 +2482,7 @@ function drawFaults(cv, s) {
     if (f.selected !== null && f.selected !== undefined && list.length) {
         const selPage = Math.floor(Math.max(0, Math.min(f.selected, list.length - 1)) / FAULTS_PER_PAGE);
         drawFaultDetail(cv, s, f, list, selPage);
+        if (f.newOpen && f.newList && f.newList.length) drawNewFaults(cv, f);
         return;
     }
     const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
@@ -2559,9 +2564,17 @@ function drawFaults(cv, s) {
         line(a, 439, a + sign * 8, 439, UI.cyan, 2); line(a, 439, a, 432, UI.cyan, 2);
     });
     line(73, 430, 103, 430, UI.cyan, 2);
-    he(205, 491, 'קריאה בלבד', 18, dim2);
-    cv.strokeRoundRect(276, 479, 12, 11, 2, 1.5, dim2);
-    cv.strokeRoundRect(278, 472, 8, 7, 2, 1.5, dim2);
+    // permanent "חדשות" button: reopens the last new-faults window
+    const newCount = (f.newList || []).length;
+    cv.roundRect(rects.newBtn.x, rects.newBtn.y, rects.newBtn.w, rects.newBtn.h, 9,
+        newCount ? '#352913' : '#0B1B2A');
+    cv.strokeRoundRect(rects.newBtn.x, rects.newBtn.y, rects.newBtn.w, rects.newBtn.h, 9, 2,
+        newCount ? UI.gold : dim2);
+    he(rects.newBtn.x + rects.newBtn.w / 2, rects.newBtn.y + 27,
+        newCount ? 'חדשות: ' + newCount : 'חדשות', 21, newCount ? UI.gold : dim2);
+    he(305, 491, 'קריאה בלבד', 18, dim2);
+    cv.strokeRoundRect(368, 479, 12, 11, 2, 1.5, dim2);
+    cv.strokeRoundRect(370, 472, 8, 7, 2, 1.5, dim2);
 
     // right: results table
     he(1444, 153, 'תוצאות הסריקה', 30, UI.white);
@@ -2640,6 +2653,64 @@ function drawFaults(cv, s) {
     }
     if (s.data && s.data.demo) he(1113, 494, 'נתוני הדגמה בלבד', 19, dim2);
     if (pageList.length) he(1462, 494, 'לחץ על תקלה לפירוט · גלול באצבע לעמוד הבא', 20, UI.cyan);
+    if (f.newOpen && f.newList && f.newList.length) drawNewFaults(cv, f);
+}
+
+/* New-faults popup (owner preview faults-new.png): pops up by itself
+ * after a scan over the faults screen, only the faults added since the
+ * previous saved scan - count, code, short Hebrew detail, status.
+ * צפה בתקלות / סגור at the bottom; the permanent חדשות button on the
+ * faults screen reopens it. Read-only, old faults stay in the list. */
+function drawNewFaults(cv, f) {
+    const dim2 = '#A7C1D7', red = '#FF617A';
+    const list = visibleFaults(f.newList || []);
+    if (!list.length) return;
+    const kind = (r) => r.statusHe === 'פעיל' ? 0 : r.statusHe === 'מאושר' ? 1
+        : r.statusHe === 'ממתין' ? 2 : 3;
+    const cols = [red, UI.blue, UI.gold, dim2];
+    cv.fillRect(0, 0, W, H, alpha('#000000', 0.55));
+    const card = { x: 290, y: 70, w: 1020, h: 384 };
+    cv.roundRect(card.x, card.y, card.w, card.h, 18, '#07111D');
+    cv.strokeRoundRect(card.x, card.y, card.w, card.h, 18, 2, UI.cyan);
+    cv.fillRect(card.x + 18, card.y, card.w - 36, 3, UI.gold);
+    // warning triangle + title (right, RTL)
+    cv.polyline([[card.x + card.w - 52, card.y + 34], [card.x + card.w - 78, card.y + 78],
+        [card.x + card.w - 26, card.y + 78], [card.x + card.w - 52, card.y + 34]], 3, UI.gold);
+    uiNum(cv, card.x + card.w - 52, card.y + 72, '!', 30, UI.gold);
+    uiHe(cv, card.x + card.w - 96, card.y + 62, 'תקלות חדשות', 42, UI.white, 'right');
+    uiHe(cv, card.x + card.w - 96, card.y + 94, 'נמצאו מאז הסריקה הקודמת', 21, dim2, 'right');
+    // count (left)
+    uiNum(cv, card.x + 110, card.y + 78, String(list.length), 72, UI.gold);
+    uiHe(cv, card.x + 110, card.y + 106, 'חדשות', 21, UI.gold);
+    cv.line(card.x + 190, card.y + 34, card.x + 190, card.y + 106, 1, alpha(UI.blue, 0.4));
+    // rows: first 3, rest counted (צפה בתקלות shows all in the list)
+    list.slice(0, 3).forEach((r, i) => {
+        const y = card.y + 122 + i * 58, idx = kind(r), accent = cols[idx];
+        cv.roundRect(card.x + 36, y, card.w - 72, 52, 8, '#0B1B2A');
+        cv.roundRect(card.x + card.w - 42, y + 6, 4, 40, 2, accent);
+        uiNum(cv, card.x + card.w - 70, y + 37, r.raw || r.code || '–', 30, UI.white, 'right');
+        const det = faultDetail(r);
+        uiHe(cv, card.x + card.w - 230, y + 35,
+            (det.title && det.title !== 'הסבר' ? det.title
+                : String(det.explanation || '').split('.')[0]).slice(0, 42),
+            21, '#CDD8E5', 'right');
+        cv.roundRect(card.x + 56, y + 9, 130, 34, 7,
+            ['#361923', '#0E2942', '#352913', '#1B2835'][idx]);
+        uiHe(cv, card.x + 121, y + 33, r.statusHe || '', 20, accent);
+    });
+    if (list.length > 3)
+        uiHe(cv, card.x + card.w / 2, card.y + 122 + 3 * 58 + 2,
+            'ועוד ' + (list.length - 3) + ' תקלות חדשות', 19, dim2);
+    const rects = faultsRects();
+    cv.roundRect(rects.newView.x, rects.newView.y, rects.newView.w, rects.newView.h, 12, UI.cyan);
+    cv.polyline([[rects.newView.x + 52, rects.newView.y + 16],
+        [rects.newView.x + 36, rects.newView.y + 27],
+        [rects.newView.x + 52, rects.newView.y + 38]], 4, '#04222E');
+    uiHe(cv, rects.newView.x + rects.newView.w / 2 + 20, rects.newView.y + 37,
+        'צפה בתקלות', 27, '#04222E');
+    cv.roundRect(rects.newClose.x, rects.newClose.y, rects.newClose.w, rects.newClose.h, 12, '#0B1B2A');
+    cv.strokeRoundRect(rects.newClose.x, rects.newClose.y, rects.newClose.w, rects.newClose.h, 12, 2, dim2);
+    uiHe(cv, rects.newClose.x + rects.newClose.w / 2, rects.newClose.y + 37, 'סגור', 26, UI.white);
 }
 
 
@@ -2793,7 +2864,10 @@ function registerTargets(cv, state) {
     } else if (mode === 6) {
         const fr = faultsRects();
         const f = state.faults || {};
-        if (f.phase === 'running') {
+        if (f.newOpen && f.newList && f.newList.length) {
+            t(fr.newView, () => a.faultsNewView(), 'faults-new-view');
+            t(fr.newClose, () => a.faultsNewClose(), 'faults-new-close');
+        } else if (f.phase === 'running') {
             t(fr.scanStop, () => a.faults(), 'faults-stop');
         } else if (f.selected !== null && f.selected !== undefined &&
                 visibleFaults(f.list || []).length) {
@@ -2808,6 +2882,7 @@ function registerTargets(cv, state) {
             t(fr.back, () => a.faultsBack(), 'faults-back');
         } else {
             t(fr.button, () => a.faults(), 'faults-read');
+            t(fr.newBtn, () => a.faultsNewOpen(), 'faults-new');
             const list = visibleFaults(f.list || []);
             const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
             const page = Math.max(0, Math.min(f.page || 0, pages - 1));

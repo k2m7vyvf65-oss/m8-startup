@@ -40,7 +40,7 @@ const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
-    FAULT_STATUS_MASK, visibleFaults, faultSwipePage,
+    FAULT_STATUS_MASK, visibleFaults, faultKey, newFaults, faultSwipePage,
     LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage, cycleGaugeSlot, toggleGaugeSignal } = require('./logic');
 const { Diag } = require('./kit/diag');
 const { ECU } = require('./kit/ecus');
@@ -337,7 +337,22 @@ mgu.run({
          * 03, 07 pass; 14 clear and everything else is blocked in code.
          * Leaving the screen stops the scan. Demo never asks the car. */
         const discovery = { phase: 'idle', progress: 0, step: '', rows: discoveryRows(), code: '' };
-        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0, selected: null };
+        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0, selected: null, newList: [], newOpen: false };
+        /* New-faults window: previous scan + last new faults persist in
+         * the car (same report file the scan already saved). Loaded once
+         * here so the קבוע "חדשות" button can reopen the last window
+         * even after leaving the screen / restarting the app. */
+        const faultsFile = 'm_judge_faults.json';
+        let prevFaults = null;
+        if (ctx.dataDir) {
+            try {
+                const prev = JSON.parse(fs.readFileSync(path.join(ctx.dataDir, faultsFile), 'utf8'));
+                if (prev && Array.isArray(prev.faults)) {
+                    prevFaults = Array.isArray(prev.baseline) ? prev.baseline : prev.faults;
+                    faults.newList = Array.isArray(prev.newFaults) ? prev.newFaults : [];
+                }
+            } catch (e) { prevFaults = null; /* first scan: baseline only */ }
+        }
         let scanStop = false, scanGen = 0, faultDiag = null;
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const ensureLink = () => {
@@ -617,7 +632,7 @@ mgu.run({
             if (!scanGate(faults)) return;
             const gen = ++scanGen; scanStop = false;
             faults.phase = 'running'; faults.progress = 0; faults.list = []; faults.message = '';
-            faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0; faults.selected = null;
+            faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0; faults.selected = null; faults.newOpen = false;
             const demo = !!(latest.data && latest.data.demo);
             if (demo) {
                 const steps = ['מחפש יחידות…', 'קורא תקלות ממחשב מנוע…', 'קורא תקלות מגיר…'];
@@ -631,6 +646,7 @@ mgu.run({
                 faults.list = demoFaults();
                 faults.total = faults.list.length; faults.units = 18; faults.scanned = 18; faults.totalUnits = 18;
                 faults.phase = 'done'; faults.step = ''; faults.message = '';
+                faults.newList = faults.list.slice(0, 3); faults.newOpen = true; // demo popup, never saved
                 return;
             }
             const link = await readyLink(faults);
@@ -700,7 +716,25 @@ mgu.run({
                 const outcome = faultOutcome(faults.units, faults.scanned);
                 faults.phase = outcome.phase; faults.message = outcome.message; faults.step = '';
                 report.total = faults.total; report.hidden = faults.hidden; report.scanned = faults.scanned; report.message = outcome.message;
-                saveJson('m_judge_faults.json', report);
+                if (outcome.phase === 'done') {
+                    /* Compare with the saved previous scan: only faults
+                     * that were not there pop up, old ones stay in the
+                     * regular list. A partial scan merges into the
+                     * baseline (units that did not answer keep their
+                     * known faults, so they are not "new" next time). */
+                    const added = newFaults(prevFaults, faults.list);
+                    faults.newList = added; faults.newOpen = added.length > 0;
+                    report.newFaults = added;
+                    if (faults.scanned >= faults.units) {
+                        report.baseline = faults.list;
+                    } else {
+                        const merged = {};
+                        (prevFaults || []).concat(faults.list).forEach((f) => { merged[faultKey(f)] = f; });
+                        report.baseline = Object.keys(merged).map((k) => merged[k]);
+                    }
+                    prevFaults = report.baseline;
+                    saveJson(faultsFile, report);
+                }
                 log.info('faults ' + outcome.phase + ' shown ' + faults.total + ' hidden ' + faults.hidden +
                     ' scanned ' + faults.scanned + '/' + faults.units +
                     (outcome.message ? ' - ' + outcome.message : ''));
@@ -809,6 +843,22 @@ mgu.run({
                 }
             }),
             faultsBack: guard('actFaultsBack', () => { faults.selected = null; }),
+            // new-faults window: permanent button reopens it, view jumps
+            // to the first new fault in the regular list, close hides it
+            faultsNewOpen: guard('actFaultsNewOpen', () => {
+                if (faults.newList.length) faults.newOpen = true;
+            }),
+            faultsNewClose: guard('actFaultsNewClose', () => { faults.newOpen = false; }),
+            faultsNewView: guard('actFaultsNewView', () => {
+                faults.newOpen = false; faults.selected = null;
+                const list = visibleFaults(faults.list);
+                const first = faults.newList.length ? faultKey(faults.newList[0]) : null;
+                for (let i = 0; i < list.length; i++) {
+                    if (faultKey(list[i]) === first) {
+                        faults.page = Math.floor(i / view.FAULTS_PER_PAGE); break;
+                    }
+                }
+            }),
         };
         BUTTONS.forEach((btn, i) => {
             if (ui.onClick) ui.onClick(btn, guard('modeButton', () => setMode(i)));
@@ -912,7 +962,13 @@ mgu.run({
                 if (mode === 5 && inRect(view.discoveryRects().button)) { actions.discovery(); return; }
                 if (mode === 6) {
                     const fr = view.faultsRects();
+                    if (faults.newOpen && faults.newList.length) {
+                        if (inRect(fr.newView)) { actions.faultsNewView(); return; }
+                        if (inRect(fr.newClose)) { actions.faultsNewClose(); return; }
+                        return; // popup blocks the list underneath
+                    }
                     if (faults.phase === 'running' && inRect(fr.scanStop)) { actions.faults(); return; }
+                    if (inRect(fr.newBtn)) { actions.faultsNewOpen(); return; }
                     const flist = visibleFaults(faults.list);
                     if (faults.selected !== null && faults.selected !== undefined && flist.length) {
                         if (inRect(fr.back)) { actions.faultsBack(); return; }
@@ -957,7 +1013,7 @@ mgu.run({
                 const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
                 if (phase === 1) {
                     swipe = null;
-                    if (!splashDone || mode !== 6 || faults.phase === 'running') return false;
+                    if (!splashDone || mode !== 6 || faults.phase === 'running' || faults.newOpen) return false;
                     const flist = visibleFaults(faults.list);
                     const pages = Math.ceil(flist.length / view.FAULTS_PER_PAGE);
                     if (pages < 2) return false;
