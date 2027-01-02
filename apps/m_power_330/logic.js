@@ -1923,16 +1923,27 @@ class Judge {
     }
 }
 
-/* 0.34.0 finger swipe between fault pages: a vertical drag past the
- * threshold (and clearly more vertical than horizontal) turns one page -
- * swipe up = next page, swipe down = previous page. Anything shorter or
- * sideways returns null, so the gesture stays a tap (row -> detail card).
- * Next/Prev buttons are unchanged. */
-function faultSwipePage(page, pages, dx, dy) {
-    if (!pages || pages < 2) return null;
-    if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.5) return null;
-    const next = Math.max(0, Math.min(pages - 1, (page || 0) + (dy < 0 ? 1 : -1)));
-    return next === (page || 0) ? null : next;
+/* Continuous finger scroll for the fault lists (owner preview
+ * faults-scroll.png): the list follows the finger pixel for pixel, not
+ * page by page - a row is cut at the top/bottom mid-scroll. Pure math:
+ * content height from count/pitch/row height, scroll clamped to it, and
+ * the first/last (partially) visible row for the "מוצגות X-Y" footer. */
+function faultScrollMax(count, pitch, rowH, viewH) {
+    if (!count || count < 1) return 0;
+    return Math.max(0, count * pitch - (pitch - rowH) - viewH);
+}
+function clampFaultScroll(scroll, count, pitch, rowH, viewH) {
+    const v = isFinite(scroll) ? scroll : 0;
+    return Math.max(0, Math.min(faultScrollMax(count, pitch, rowH, viewH), v));
+}
+function faultVisibleRange(scroll, count, pitch, rowH, viewH) {
+    if (!count || count < 1) return null;
+    const sc = clampFaultScroll(scroll, count, pitch, rowH, viewH);
+    let first = Math.floor((sc - rowH) / pitch) + 1;
+    let last = Math.ceil((sc + viewH) / pitch) - 1;
+    first = Math.max(0, Math.min(count - 1, first));
+    last = Math.max(first, Math.min(count - 1, last));
+    return { first, last };
 }
 
 module.exports = {
@@ -1950,7 +1961,8 @@ module.exports = {
     decodeSupportedPids, discoveryWorstCase, parkedCheck,
     decodeDiscoveryPid, discoveryRows, discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, formatDtc, dtcStatusHe, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
-    FAULT_STATUS_MASK, faultVisible, visibleFaults, faultKey, newFaults, faultDetail, faultSwipePage,
+    FAULT_STATUS_MASK, faultVisible, visibleFaults, faultKey, newFaults, faultDetail,
+    faultScrollMax, clampFaultScroll, faultVisibleRange,
     LIVE_GROUPS, LIVE_PER_PAGE, LIVE_SIGNALS, LIVE_PIDS, LIVE_FAST, LIVE_POLL_ORDER,
     decodeLivePid, liveRowsForGroup, livePage, LiveData, demoLiveValues, demoLiveState,
 };

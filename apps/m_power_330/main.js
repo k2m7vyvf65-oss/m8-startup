@@ -39,7 +39,7 @@ const { Judge, MODELS, normalizeSettings, adjustSetting, defaultSettings,
     discoveryWorstCase, parkedCheck, decodeDiscoveryPid, discoveryRows,
     discoverySummaryCode, demoDiscoveryRows, hex2,
     faultRequestAllowed, parseDtcReport, parseObdDtcs, demoFaults, faultOutcome,
-    FAULT_STATUS_MASK, visibleFaults, faultKey, newFaults, faultSwipePage,
+    FAULT_STATUS_MASK, visibleFaults, faultKey, newFaults, clampFaultScroll,
     LIVE_PIDS, LIVE_POLL_ORDER, liveRowsForGroup, livePage, cycleGaugeSlot, toggleGaugeSignal } = require('./logic');
 const { Diag } = require('./kit/diag');
 const { ECU } = require('./kit/ecus');
@@ -336,7 +336,7 @@ mgu.run({
          * 03, 07 pass; 14 clear and everything else is blocked in code.
          * Leaving the screen stops the scan. Demo never asks the car. */
         const discovery = { phase: 'idle', progress: 0, step: '', rows: discoveryRows(), code: '' };
-        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0, selected: null, newList: [], newOpen: false };
+        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0, selected: null, newList: [], newOpen: false, scroll: 0, detailScroll: 0, newScroll: 0 };
         /* New-faults window: previous scan + last new faults persist in
          * the car (same report file the scan already saved). Loaded once
          * here so the קבוע "חדשות" button can reopen the last window
@@ -629,7 +629,7 @@ mgu.run({
             if (!scanGate(faults)) return;
             const gen = ++scanGen; scanStop = false;
             faults.phase = 'running'; faults.progress = 0; faults.list = []; faults.message = '';
-            faults.total = null; faults.page = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0; faults.selected = null; faults.newOpen = false;
+            faults.total = null; faults.page = 0; faults.scroll = 0; faults.detailScroll = 0; faults.newScroll = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0; faults.selected = null; faults.newOpen = false;
             const demo = !!(latest.data && latest.data.demo);
             if (demo) {
                 const steps = ['מחפש יחידות…', 'קורא תקלות ממחשב מנוע…', 'קורא תקלות מגיר…'];
@@ -643,7 +643,7 @@ mgu.run({
                 faults.list = demoFaults();
                 faults.total = faults.list.length; faults.units = 18; faults.scanned = 18; faults.totalUnits = 18;
                 faults.phase = 'done'; faults.step = ''; faults.message = '';
-                faults.newList = faults.list.slice(0, 3); faults.newOpen = true; // demo popup, never saved
+                faults.newList = faults.list.slice(0, 3); faults.newOpen = true; faults.newScroll = 0; // demo popup, never saved
                 return;
             }
             const link = await readyLink(faults);
@@ -720,7 +720,7 @@ mgu.run({
                      * baseline (units that did not answer keep their
                      * known faults, so they are not "new" next time). */
                     const added = newFaults(prevFaults, faults.list);
-                    faults.newList = added; faults.newOpen = added.length > 0;
+                    faults.newList = added; faults.newOpen = added.length > 0; faults.newScroll = 0;
                     report.newFaults = added;
                     if (faults.scanned >= faults.units) {
                         report.baseline = faults.list;
@@ -825,18 +825,27 @@ mgu.run({
                 applySettings(adjustSetting(judge.settings, key, dir), true)),
             discovery: guard('actDiscovery', () => runDiscovery()),
             faults: guard('actFaults', () => runFaults()),
+            // continuous scroll: next/prev (controller) slide one viewport
             faultsNext: guard('actFaultsNext', () => {
-                const pages = Math.max(1, Math.ceil(visibleFaults(faults.list).length / view.FAULTS_PER_PAGE));
-                faults.page = Math.min(pages - 1, faults.page + 1);
+                const g = view.FAULT_SCROLL.main, n = visibleFaults(faults.list).length;
+                faults.scroll = clampFaultScroll((faults.scroll || 0) + g.h, n, g.pitch, g.rowH, g.h);
             }),
-            faultsPrev: guard('actFaultsPrev', () => { faults.page = Math.max(0, faults.page - 1); }),
-            // 0.33.0: tap a fault row -> Hebrew detail card; back -> list.
+            faultsPrev: guard('actFaultsPrev', () => {
+                const g = view.FAULT_SCROLL.main, n = visibleFaults(faults.list).length;
+                faults.scroll = clampFaultScroll((faults.scroll || 0) - g.h, n, g.pitch, g.rowH, g.h);
+            }),
+            // tap a fault row -> Hebrew detail card; back -> list.
             // Index is into the filtered (active/confirmed/pending) list.
+            // The detail list scrolls just enough to show the selection.
             faultsSelect: guard('actFaultsSelect', (i) => {
                 const n = visibleFaults(faults.list).length;
                 if (i >= 0 && i < n) {
                     faults.selected = i;
-                    faults.page = Math.floor(i / view.FAULTS_PER_PAGE);
+                    const g = view.FAULT_SCROLL.detail;
+                    let sc = faults.detailScroll || 0;
+                    if (i * g.pitch < sc) sc = i * g.pitch;
+                    if (i * g.pitch + g.rowH > sc + g.h) sc = i * g.pitch + g.rowH - g.h;
+                    faults.detailScroll = clampFaultScroll(sc, n, g.pitch, g.rowH, g.h);
                 }
             }),
             faultsBack: guard('actFaultsBack', () => { faults.selected = null; }),
@@ -850,9 +859,11 @@ mgu.run({
                 faults.newOpen = false; faults.selected = null;
                 const list = visibleFaults(faults.list);
                 const first = faults.newList.length ? faultKey(faults.newList[0]) : null;
+                const g = view.FAULT_SCROLL.main;
                 for (let i = 0; i < list.length; i++) {
                     if (faultKey(list[i]) === first) {
-                        faults.page = Math.floor(i / view.FAULTS_PER_PAGE); break;
+                        faults.scroll = clampFaultScroll(i * g.pitch, list.length, g.pitch, g.rowH, g.h);
+                        break;
                     }
                 }
             }),
@@ -967,83 +978,76 @@ mgu.run({
                     if (faults.phase === 'running' && inRect(fr.scanStop)) { actions.faults(); return; }
                     if (inRect(fr.newBtn)) { actions.faultsNewOpen(); return; }
                     const flist = visibleFaults(faults.list);
+                    const scrolls = view.faultScrolls(faults, flist, faults.newList);
+                    const rowAt = (geom, scroll) => {
+                        if (!inRect(geom)) return -1;
+                        const rel = y - geom.y + scroll;
+                        const at = Math.floor(rel / geom.pitch);
+                        return (at >= 0 && at < flist.length && rel - at * geom.pitch < geom.rowH)
+                            ? at : -1;
+                    };
                     if (faults.selected !== null && faults.selected !== undefined && flist.length) {
                         if (inRect(fr.back)) { actions.faultsBack(); return; }
-                        const selPage = Math.floor(Math.max(0,
-                            Math.min(faults.selected, flist.length - 1)) / view.FAULTS_PER_PAGE);
-                        for (let i = 0; i < fr.detailRows.length; i++) {
-                            const at = selPage * view.FAULTS_PER_PAGE + i;
-                            if (at < flist.length && inRect(fr.detailRows[i])) {
-                                actions.faultsSelect(at); return;
-                            }
-                        }
+                        const at = rowAt(view.FAULT_SCROLL.detail, scrolls.detail);
+                        if (at >= 0) actions.faultsSelect(at);
                         return;
                     }
                     if (inRect(fr.button)) { actions.faults(); return; }
-                    const pages = Math.max(1, Math.ceil(flist.length / view.FAULTS_PER_PAGE));
-                    const fpage = Math.max(0, Math.min(faults.page || 0, pages - 1));
-                    for (let i = 0; i < fr.rows.length; i++) {
-                        const at = fpage * view.FAULTS_PER_PAGE + i;
-                        if (at < flist.length && inRect(fr.rows[i])) {
-                            actions.faultsSelect(at); return;
-                        }
-                    }
-                    if (inRect(fr.next)) { actions.faultsNext(); return; }
-                    if (inRect(fr.prev)) { actions.faultsPrev(); return; }
+                    const at = rowAt(view.FAULT_SCROLL.main, scrolls.main);
+                    if (at >= 0) actions.faultsSelect(at);
                 }
         });
         if (ctx.onTap) ctx.onTap(handleTap);
-        /* 0.34.0 finger swipe between fault pages (owner request), in
-         * addition to the Next/Prev buttons which stay. ctx.onTouch takes
-         * the whole gesture only when the finger lands on the fault rows
-         * (list rows, or the detail card's left list) - everywhere else it
-         * returns false and the kit's tabs/targets/taps run as before.
-         * A vertical drag past the threshold turns one page (up = next,
-         * down = previous; on the detail card it moves the selection to
-         * that page) and suppresses the tap; a short press is handed to
-         * handleTap on release, so tapping a row still opens its detail. */
+        /* Continuous finger scroll on the fault lists (owner preview
+         * faults-scroll.png): the list follows the finger pixel for
+         * pixel, not page by page - main list, detail card left list
+         * and the new-faults window alike. ctx.onTouch takes the whole
+         * gesture only when the finger lands on a scrollable list
+         * viewport; everywhere else it returns false and the kit's
+         * tabs/targets/taps run as before (חדשות / סרוק שוב / popup
+         * buttons unchanged). A drag past the threshold scrolls and
+         * suppresses the tap; a short press is handed to handleTap on
+         * release, so tapping a row still opens its detail. */
+        let faultDragActive = false;
         if (ctx.onTouch) {
-            let swipe = null;
-            ctx.onTouch(guard('faultSwipe', (phase, x, y) => {
+            let drag = null;
+            ctx.onTouch(guard('faultScroll', (phase, x, y) => {
                 // 0.41.0: any finger on the splash opens the app at once
                 if (!splashDone) { if (phase === 1) skipSplash(); return true; }
                 const inRect = (r) => r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
                 if (phase === 1) {
-                    swipe = null;
-                    if (!splashDone || mode !== 6 || faults.phase === 'running' || faults.newOpen) return false;
+                    drag = null; faultDragActive = false;
+                    if (mode !== 6 || faults.phase === 'running') return false;
                     const flist = visibleFaults(faults.list);
-                    const pages = Math.ceil(flist.length / view.FAULTS_PER_PAGE);
-                    if (pages < 2) return false;
-                    const fr = view.faultsRects();
-                    const detail = faults.selected !== null && faults.selected !== undefined && flist.length > 0;
-                    const rows = detail ? fr.detailRows : fr.rows;
-                    if (!rows.some(inRect)) return false;
-                    swipe = { x0: x, y0: y, done: false };
+                    const nlist = visibleFaults(faults.newList || []);
+                    const scrolls = view.faultScrolls(faults, flist, nlist);
+                    const zones = (faults.newOpen && nlist.length)
+                        ? [{ kind: 'new', geom: view.FAULT_SCROLL.new, count: nlist.length, field: 'newScroll' }]
+                        : (faults.selected !== null && faults.selected !== undefined && flist.length)
+                            ? [{ kind: 'detail', geom: view.FAULT_SCROLL.detail, count: flist.length, field: 'detailScroll' }]
+                            : [{ kind: 'main', geom: view.FAULT_SCROLL.main, count: flist.length, field: 'scroll' }];
+                    const zone = zones[0];
+                    const max = zone.count * zone.geom.pitch
+                        - (zone.geom.pitch - zone.geom.rowH) - zone.geom.h;
+                    if (max <= 0 || !inRect(zone.geom)) return false;
+                    drag = { x0: x, y0: y, start: scrolls[zone.kind],
+                        geom: zone.geom, count: zone.count, field: zone.field, dragged: false };
+                    faultDragActive = true;
                     return true;
                 }
-                if (!swipe) return false;
+                if (!drag) return false;
                 if (phase === 2) {
-                    if (!swipe.done) {
-                        const flist = visibleFaults(faults.list);
-                        const pages = Math.ceil(flist.length / view.FAULTS_PER_PAGE);
-                        const detail = faults.selected !== null && faults.selected !== undefined && flist.length > 0;
-                        const cur = detail
-                            ? Math.floor(Math.max(0, Math.min(faults.selected, flist.length - 1)) / view.FAULTS_PER_PAGE)
-                            : Math.max(0, Math.min(faults.page || 0, pages - 1));
-                        const next = faultSwipePage(cur, pages, x - swipe.x0, y - swipe.y0);
-                        if (next !== null) {
-                            swipe.done = true;
-                            if (detail) actions.faultsSelect(Math.min(flist.length - 1, next * view.FAULTS_PER_PAGE));
-                            else faults.page = next;
-                        }
-                    }
+                    const dx = x - drag.x0, dy = y - drag.y0;
+                    if (Math.abs(dy) > 12 || Math.abs(dx) > 24) drag.dragged = true;
+                    faults[drag.field] = clampFaultScroll(drag.start - dy,
+                        drag.count, drag.geom.pitch, drag.geom.rowH, drag.geom.h);
                     return true;
                 }
                 if (phase === 3) {
-                    const wasSwipe = swipe.done;
-                    const tap = Math.abs(x - swipe.x0) < 30 && Math.abs(y - swipe.y0) < 30;
-                    swipe = null;
-                    if (!wasSwipe && tap) handleTap(x, y);
+                    const tap = !drag.dragged
+                        && Math.abs(x - drag.x0) < 12 && Math.abs(y - drag.y0) < 12;
+                    drag = null; faultDragActive = false;
+                    if (tap) handleTap(x, y);
                     return true;
                 }
                 return false;
@@ -1073,6 +1077,7 @@ mgu.run({
         // 10 gauges/live, 5 static pages) and the software fallback
         // loop at 2 fps, so a drop recovers instead of spiralling.
         const frameMs = () => (!splashDone ? 66
+            : mode === 6 && faultDragActive ? 66
             : mode === 0 || mode === 1 ? 66
             : mode === 3 || (mode === 2 && (!gaugesSub || gaugesSub === 'live')) ? 100 : 200);
         let lastFrame = 0;

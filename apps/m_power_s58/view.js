@@ -24,7 +24,7 @@
  * polyline, fill, text, textWidth. Node 8 compatible.
  */
 const { visual, hasHebrew } = require('./hebrew');
-const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots, GAUGE_SIGNALS, visibleFaults, faultDetail } = require('./logic');
+const { LIVE_GROUPS, liveRowsForGroup, livePage, gaugeSignal, normalizeGaugeSlots, GAUGE_SIGNALS, visibleFaults, faultDetail, clampFaultScroll, faultVisibleRange } = require('./logic');
 const W = 1600, H = 520;
 /* Embedded car pictures (premultiplied RGBA, zlib+base64 in *image.js).
  * 0.30.0 root cause of the Drift/Gauges freeze+jump in the car: the ring
@@ -2362,24 +2362,55 @@ function drawDiscovery(cv, s) {
  * clears): scan summary left, results table right (code/unit/ECU/raw/
  * status), 4 rows per page with down/up scroll arrows + page indicator
  * + scrollbar when more faults than fit. Counts by display status. */
+/* Continuous finger scroll geometry (owner preview faults-scroll.png):
+ * each fault list is a viewport the rows slide through with the finger,
+ * cut at the top/bottom mid-scroll (masked, since the software canvas
+ * has no clip), with a scrollbar thumb by position. Main list, detail
+ * card left list and the new-faults window all scroll the same way. */
+const FAULT_SCROLL = {
+    main: { x: 426, y: 218, w: 1140, h: 231, pitch: 59, rowH: 54 },
+    detail: { x: 24, y: 116, w: 430, h: 310, pitch: 80, rowH: 70 },
+    new: { x: 326, y: 192, w: 948, h: 186, pitch: 58, rowH: 52 },
+};
 function faultsRects() {
     return {
         button: { x: 38, y: 399, w: 337, h: 62 },
         scanStop: { x: 640, y: 432, w: 320, h: 56 },
-        next: { x: 428, y: 458, w: 150, h: 58 },
-        prev: { x: 660, y: 458, w: 150, h: 58 },
-        // 0.33.0 fault detail: table rows open the card; in the card the
-        // left list switches fault and the back button returns to the list
-        rows: [0, 1, 2, 3].map((i) => ({ x: 426, y: 218 + i * 59, w: 1140, h: 54 })),
-        detailRows: [0, 1, 2, 3].map((i) => ({ x: 24, y: 116 + i * 80, w: 430, h: 70 })),
+        list: FAULT_SCROLL.main,
+        detailList: FAULT_SCROLL.detail,
         back: { x: 24, y: 446, w: 430, h: 56 },
         // new-faults window: permanent reopen button + popup buttons
         newBtn: { x: 38, y: 466, w: 150, h: 38 },
         newView: { x: 840, y: 390, w: 430, h: 54 },
         newClose: { x: 330, y: 390, w: 260, h: 54 },
+        newList: FAULT_SCROLL.new,
     };
 }
 const FAULTS_PER_PAGE = 4;
+/* Effective (clamped) scroll offsets for the three fault lists; a saved
+ * page number from before continuous scroll still lands in the right
+ * place. main.js drags these, view.js draws from them. */
+function faultScrolls(f, list, newList) {
+    const g = FAULT_SCROLL, n = (list || []).length, nn = (newList || []).length;
+    const sel = Math.max(0, Math.min(f.selected || 0, Math.max(0, n - 1)));
+    return {
+        main: clampFaultScroll(f.scroll !== null && f.scroll !== undefined
+            ? f.scroll : (f.page || 0) * FAULTS_PER_PAGE * g.main.pitch,
+            n, g.main.pitch, g.main.rowH, g.main.h),
+        detail: clampFaultScroll(f.detailScroll !== null && f.detailScroll !== undefined
+            ? f.detailScroll : Math.floor(sel / FAULTS_PER_PAGE) * FAULTS_PER_PAGE * g.detail.pitch,
+            n, g.detail.pitch, g.detail.rowH, g.detail.h),
+        new: clampFaultScroll(f.newScroll || 0, nn, g.new.pitch, g.new.rowH, g.new.h),
+    };
+}
+function faultScrollbar(cv, x, y, h, scroll, count, geom, col) {
+    const content = count * geom.pitch - (geom.pitch - geom.rowH);
+    const max = content - geom.h;
+    if (max <= 0) return;
+    cv.roundRect(x, y, 6, h, 3, '#143650');
+    const thumbH = Math.max(28, h * geom.h / content);
+    cv.roundRect(x, y + (h - thumbH) * (scroll / max), 6, thumbH, 3, col || UI.cyan);
+}
 /* סריקת תקלות (0.26.0 owner 12-FaultScan): clean progress screen while
  * the read-only scan runs - percent, bar, units checked X/Y, stop. */
 function drawFaultScan(cv, s, f) {
@@ -2420,19 +2451,22 @@ function wrapHe(text, maxChars, maxLines) {
     }
     return lines;
 }
-function drawFaultDetail(cv, s, f, list, page) {
+function drawFaultDetail(cv, s, f, list, scroll) {
     uiChrome(cv, s, 0);
     const dim2 = '#A7C1D7', red = '#FF617A', lime = '#50E6AB';
     const cols = [red, UI.blue, UI.gold, dim2];
     const kind = (r) => r.statusHe === 'פעיל' ? 0 : r.statusHe === 'מאושר' ? 1
         : r.statusHe === 'ממתין' ? 2 : 3;
     const rects = faultsRects();
-    const pageList = list.slice(page * FAULTS_PER_PAGE, page * FAULTS_PER_PAGE + FAULTS_PER_PAGE);
+    const geom = FAULT_SCROLL.detail;
     const sel = Math.max(0, Math.min(f.selected || 0, list.length - 1));
-    // left: the page's faults as cards, selected outlined cyan
-    pageList.forEach((r, i) => {
-        const rect = rects.detailRows[i], idx = kind(r), accent = cols[idx];
-        const on = page * FAULTS_PER_PAGE + i === sel;
+    // left: fault cards sliding with the finger, selected outlined cyan;
+    // rows cut at the viewport edges are masked (no clip in software)
+    const range = faultVisibleRange(scroll, list.length, geom.pitch, geom.rowH, geom.h);
+    if (range) for (let i = range.first; i <= range.last; i++) {
+        const r = list[i], idx = kind(r), accent = cols[idx];
+        const rect = { x: geom.x, y: geom.y + i * geom.pitch - scroll, w: geom.w, h: geom.rowH };
+        const on = i === sel;
         cv.roundRect(rect.x, rect.y, rect.w, rect.h, 12, on ? '#0A2233' : '#081422');
         cv.strokeRoundRect(rect.x, rect.y, rect.w, rect.h, 12, on ? 2.5 : 1,
             on ? UI.cyan : '#19384F');
@@ -2440,7 +2474,18 @@ function drawFaultDetail(cv, s, f, list, page) {
         uiNum(cv, rect.x + 28, rect.y + 62, String(r.name || '').split(' ')[0] || '–', 19, dim2, 'left');
         uiHe(cv, rect.x + rect.w - 42, rect.y + 44, r.statusHe || '', 23, accent, 'right');
         cv.circle(rect.x + rect.w - 24, rect.y + 36, 9, accent);
+    }
+    cv.fillRect(0, 54, 470, geom.y - 54, UI.bg);
+    cv.line(0, 54, 470, 54, 1, alpha(UI.cyan, 0.42));
+    const tabW = W / 7;
+    ['סריקת תקלות', 'גילוי', 'יומן שיאים'].forEach((t, i) => {
+        if (i) cv.line(i * tabW, 65, i * tabW, 88, 1, alpha(UI.blue, 0.52));
+        uiHe(cv, (i + 0.5) * tabW, 85, t, 24, i === 0 ? UI.white : UI.dim);
     });
+    cv.line(0, 98, 470, 98, 1, alpha(UI.cyan, 0.45));
+    cv.line(28, 97, tabW - 28, 97, 4, UI.cyan);
+    cv.fillRect(0, geom.y + geom.h, 470, rects.back.y - geom.y - geom.h, UI.bg);
+    faultScrollbar(cv, 462, geom.y, geom.h, scroll, list.length, geom);
     // back to the list
     const back = rects.back;
     cv.roundRect(back.x, back.y, back.w, back.h, 12, '#05304A');
@@ -2480,14 +2525,13 @@ function drawFaults(cv, s) {
     // 0.28.0: only active/confirmed/pending are shown (stored/no-status hidden)
     const list = visibleFaults(f.list || []);
     // 0.33.0: a tapped row opens its Hebrew detail card (back returns)
+    const scrolls = faultScrolls(f, list, visibleFaults(f.newList || []));
     if (f.selected !== null && f.selected !== undefined && list.length) {
-        const selPage = Math.floor(Math.max(0, Math.min(f.selected, list.length - 1)) / FAULTS_PER_PAGE);
-        drawFaultDetail(cv, s, f, list, selPage);
+        drawFaultDetail(cv, s, f, list, scrolls.detail);
         if (f.newOpen && f.newList && f.newList.length) drawNewFaults(cv, f);
         return;
     }
-    const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
-    const page = Math.max(0, Math.min(f.page || 0, pages - 1));
+    const scroll = scrolls.main;
     const running = f.phase === 'running';
     const done = f.phase === 'done';
     const scanned = f.scanned !== undefined ? f.scanned : (done ? (f.units || 0) : null);
@@ -2607,10 +2651,12 @@ function drawFaults(cv, s) {
     he(800, 205, 'פירוט', 19, dim2);
     he(551, 205, 'סטטוס', 19, dim2);
     const unitNames = { DME: 'מנוע', EGS: 'תיבת הילוכים', DSC: 'בקרת יציבות' };
-    const pageList = list.slice(page * FAULTS_PER_PAGE, page * FAULTS_PER_PAGE + FAULTS_PER_PAGE);
-    if (pageList.length) {
-        pageList.forEach((r, i) => {
-            const y = 218 + i * 59, idx = kind(r), accent = cols[idx];
+    const geom = FAULT_SCROLL.main;
+    const range = faultVisibleRange(scroll, list.length, geom.pitch, geom.rowH, geom.h);
+    if (range) {
+        for (let i = range.first; i <= range.last; i++) {
+            const r = list[i], y = geom.y + i * geom.pitch - scroll;
+            const idx = kind(r), accent = cols[idx];
             cv.roundRect(426, y, 1140, 54, 6, i % 2 ? '#091320' : '#0B1B2A');
             cv.roundRect(1562, y + 5, 4, 44, 2, accent);
             field(1459, y + 37, r.raw || r.code, 30, 9, UI.white);
@@ -2622,9 +2668,18 @@ function drawFaults(cv, s) {
             cv.roundRect(480, y + 9, 142, 36, 7,
                 ['#361923', '#0E2942', '#352913', '#1B2835'][idx]);
             he(551, y + 34, r.statusHe || labels[idx], 20, accent);
-            // 0.33.0: chevron - the whole row opens the detail card
+            // chevron - the whole row opens the detail card
             cv.polyline([[456, y + 18], [444, y + 27], [456, y + 36]], 3, UI.cyan);
-        });
+        }
+        // mask the cut rows above/below the viewport, redraw the labels
+        cv.fillRect(426, 160, 1174, geom.y - 160, UI.bg);
+        line(426, 173, 1566, 173, UI.blue, 1, 0.25);
+        he(1459, 205, 'קוד תקלה', 19, dim2);
+        he(1213, 205, 'יחידת בקרה', 19, dim2);
+        field(991, 205, 'ECU', 19, 5, dim2);
+        he(800, 205, 'פירוט', 19, dim2);
+        he(551, 205, 'סטטוס', 19, dim2);
+        cv.fillRect(426, geom.y + geom.h, 1174, H - geom.y - geom.h, UI.bg);
     } else {
         he(995, 334, done ? 'אין תקלות פעילות, מאושרות או ממתינות'
             : running ? 'ממתין לסיום הסריקה'
@@ -2633,27 +2688,14 @@ function drawFaults(cv, s) {
             : 'הקריאה מתחילה בכניסה למסך', 24, dim2);
     }
     line(426, 459, 1566, 459, UI.blue, 1, 0.25);
-    if (pages > 1) {
-        // scroll down (next page) / up (prev page) arrows + indicator
-        const canNext = page + 1 < pages, canPrev = page > 0;
-        const arrow = (cx, cy, down, on) => {
-            const c = on ? UI.cyan : dim2, d = down ? 1 : -1;
-            line(cx - 14, cy - 8 * d, cx, cy + 8 * d, c, 4);
-            line(cx, cy + 8 * d, cx + 14, cy - 8 * d, c, 4);
-        };
-        arrow(462, 487, true, canNext);
-        he(520, 495, 'הבא', 21, canNext ? UI.cyan : dim2);
-        field(618, 495, (page + 1) + ' / ' + pages, 20, 12, UI.white);
-        arrow(692, 487, false, canPrev);
-        he(750, 495, 'הקודם', 21, canPrev ? UI.cyan : dim2);
-        // scrollbar on the table's right edge
-        const trackY = 218, trackH = 4 * 59 - 5;
-        cv.roundRect(1574, trackY, 6, trackH, 3, '#143650');
-        const thumbH = Math.max(28, trackH / pages);
-        cv.roundRect(1574, trackY + (trackH - thumbH) * (page / (pages - 1)), 6, thumbH, 3, UI.cyan);
+    faultScrollbar(cv, 1574, geom.y, geom.h, scroll, list.length, geom);
+    if (s.data && s.data.demo) he(850, 494, 'נתוני הדגמה בלבד', 19, dim2);
+    if (range) {
+        he(1280, 494, 'גלול באצבע — הרשימה זזה איתך · לחץ על תקלה לפירוט', 20, UI.cyan);
+        he(545, 494, 'מוצגות', 20, dim2);
+        field(462, 495, (range.first + 1) + '-' + (range.last + 1) + ' / ' + list.length,
+            20, 12, UI.white);
     }
-    if (s.data && s.data.demo) he(1113, 494, 'נתוני הדגמה בלבד', 19, dim2);
-    if (pageList.length) he(1462, 494, 'לחץ על תקלה לפירוט · גלול באצבע לעמוד הבא', 20, UI.cyan);
     if (f.newOpen && f.newList && f.newList.length) drawNewFaults(cv, f);
 }
 
@@ -2684,9 +2726,14 @@ function drawNewFaults(cv, f) {
     uiNum(cv, card.x + 110, card.y + 78, String(list.length), 72, UI.gold);
     uiHe(cv, card.x + 110, card.y + 106, 'חדשות', 21, UI.gold);
     cv.line(card.x + 190, card.y + 34, card.x + 190, card.y + 106, 1, alpha(UI.blue, 0.4));
-    // rows: first 3, rest counted (צפה בתקלות shows all in the list)
-    list.slice(0, 3).forEach((r, i) => {
-        const y = card.y + 122 + i * 58, idx = kind(r), accent = cols[idx];
+    // rows slide with the finger like the main list (cut row at the
+    // bottom shows there is more); masked above/below the viewport
+    const geom = FAULT_SCROLL.new;
+    const scroll = faultScrolls(f, [], list).new;
+    const range = faultVisibleRange(scroll, list.length, geom.pitch, geom.rowH, geom.h);
+    if (range) for (let i = range.first; i <= range.last; i++) {
+        const r = list[i], y = geom.y + i * geom.pitch - scroll;
+        const idx = kind(r), accent = cols[idx];
         cv.roundRect(card.x + 36, y, card.w - 72, 52, 8, '#0B1B2A');
         cv.roundRect(card.x + card.w - 42, y + 6, 4, 40, 2, accent);
         uiNum(cv, card.x + card.w - 70, y + 37, r.raw || r.code || '–', 30, UI.white, 'right');
@@ -2698,10 +2745,14 @@ function drawNewFaults(cv, f) {
         cv.roundRect(card.x + 56, y + 9, 130, 34, 7,
             ['#361923', '#0E2942', '#352913', '#1B2835'][idx]);
         uiHe(cv, card.x + 121, y + 33, r.statusHe || '', 20, accent);
-    });
-    if (list.length > 3)
-        uiHe(cv, card.x + card.w / 2, card.y + 122 + 3 * 58 + 2,
-            'ועוד ' + (list.length - 3) + ' תקלות חדשות', 19, dim2);
+    }
+    cv.fillRect(card.x + 30, card.y + 100, card.w - 60, geom.y - card.y - 100, '#07111D');
+    uiHe(cv, card.x + card.w - 96, card.y + 94, 'נמצאו מאז הסריקה הקודמת', 21, dim2, 'right');
+    uiHe(cv, card.x + 110, card.y + 106, 'חדשות', 21, UI.gold);
+    cv.line(card.x + 190, card.y + 34, card.x + 190, card.y + 106, 1, alpha(UI.blue, 0.4));
+    cv.fillRect(card.x + 30, geom.y + geom.h, card.w - 60,
+        390 - geom.y - geom.h, '#07111D');
+    faultScrollbar(cv, card.x + card.w - 24, geom.y, geom.h, scroll, list.length, geom, UI.gold);
     const rects = faultsRects();
     cv.roundRect(rects.newView.x, rects.newView.y, rects.newView.w, rects.newView.h, 12, UI.cyan);
     cv.polyline([[rects.newView.x + 52, rects.newView.y + 16],
@@ -2873,32 +2924,35 @@ function registerTargets(cv, state) {
             t(fr.scanStop, () => a.faults(), 'faults-stop');
         } else if (f.selected !== null && f.selected !== undefined &&
                 visibleFaults(f.list || []).length) {
-            // 0.33.0 detail card: left list switches, back returns
+            // detail card: left list (continuous scroll) switches fault
             const list = visibleFaults(f.list || []);
-            const selPage = Math.floor(Math.max(0, Math.min(f.selected, list.length - 1)) / FAULTS_PER_PAGE);
-            const n = Math.min(FAULTS_PER_PAGE, list.length - selPage * FAULTS_PER_PAGE);
-            for (let i = 0; i < n; i++) {
-                const at = selPage * FAULTS_PER_PAGE + i;
-                t(fr.detailRows[i], () => a.faultsSelect(at), 'faults-detail-' + at);
+            const geom = FAULT_SCROLL.detail;
+            const scroll = faultScrolls(f, list, []).detail;
+            const range = faultVisibleRange(scroll, list.length, geom.pitch, geom.rowH, geom.h);
+            if (range) for (let i = range.first; i <= range.last; i++) {
+                const y = geom.y + i * geom.pitch - scroll;
+                const top = Math.max(geom.y, y), bottom = Math.min(geom.y + geom.h, y + geom.rowH);
+                if (bottom - top >= 12)
+                    t({ x: geom.x, y: top, w: geom.w, h: bottom - top },
+                        () => a.faultsSelect(i), 'faults-detail-' + i);
             }
             t(fr.back, () => a.faultsBack(), 'faults-back');
         } else {
             t(fr.button, () => a.faults(), 'faults-read');
             t(fr.newBtn, () => a.faultsNewOpen(), 'faults-new');
             const list = visibleFaults(f.list || []);
-            const pages = Math.max(1, Math.ceil(list.length / FAULTS_PER_PAGE));
-            const page = Math.max(0, Math.min(f.page || 0, pages - 1));
-            const n = Math.min(FAULTS_PER_PAGE, list.length - page * FAULTS_PER_PAGE);
-            for (let i = 0; i < n; i++) {
-                const at = page * FAULTS_PER_PAGE + i;
-                t(fr.rows[i], () => a.faultsSelect(at), 'faults-row-' + at);
-            }
-            if (pages > 1) {
-                t(fr.next, () => a.faultsNext(), 'faults-next');
-                t(fr.prev, () => a.faultsPrev(), 'faults-prev');
+            const geom = FAULT_SCROLL.main;
+            const scroll = faultScrolls(f, list, []).main;
+            const range = faultVisibleRange(scroll, list.length, geom.pitch, geom.rowH, geom.h);
+            if (range) for (let i = range.first; i <= range.last; i++) {
+                const y = geom.y + i * geom.pitch - scroll;
+                const top = Math.max(geom.y, y), bottom = Math.min(geom.y + geom.h, y + geom.rowH);
+                if (bottom - top >= 12)
+                    t({ x: geom.x, y: top, w: geom.w, h: bottom - top },
+                        () => a.faultsSelect(i), 'faults-row-' + i);
             }
         }
     }
 }
 
-module.exports = { draw, drawSplash, preloadImage, preloadImagesSync, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, dynoRects, driftSubRects, petzaelRects, FAULTS_PER_PAGE, MODES, W, H };
+module.exports = { draw, drawSplash, preloadImage, preloadImagesSync, tabRects, gaugesRects, liveRects, selectionRects, settingsRects, discoveryRects, faultsRects, dynoRects, driftSubRects, petzaelRects, FAULTS_PER_PAGE, FAULT_SCROLL, faultScrolls, MODES, W, H };
