@@ -337,7 +337,7 @@ mgu.run({
          * 03, 07 pass; 14 clear and everything else is blocked in code.
          * Leaving the screen stops the scan. Demo never asks the car. */
         const discovery = { phase: 'idle', progress: 0, step: '', rows: discoveryRows(), code: '' };
-        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0, selected: null, newList: [], newOpen: false, scroll: 0, detailScroll: 0, newScroll: 0 };
+        const faults = { phase: 'idle', progress: 0, step: '', message: '', list: [], total: null, page: 0, units: 0, scanned: null, totalUnits: null, hidden: 0, selected: null, selectedFromNew: false, newList: [], newOpen: false, scroll: 0, detailScroll: 0, newScroll: 0 };
         /* New-faults window: previous scan + last new faults persist in
          * the car (same report file the scan already saved). Loaded once
          * here so the קבוע "חדשות" button can reopen the last window
@@ -632,7 +632,7 @@ mgu.run({
             if (!scanGate(faults)) return;
             const gen = ++scanGen; scanStop = false;
             faults.phase = 'running'; faults.progress = 0; faults.list = []; faults.message = '';
-            faults.total = null; faults.page = 0; faults.scroll = 0; faults.detailScroll = 0; faults.newScroll = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0; faults.selected = null; faults.newOpen = false;
+            faults.total = null; faults.page = 0; faults.scroll = 0; faults.detailScroll = 0; faults.newScroll = 0; faults.units = 0; faults.scanned = null; faults.totalUnits = null; faults.hidden = 0; faults.selected = null; faults.selectedFromNew = false; faults.newOpen = false;
             const demo = !!(latest.data && latest.data.demo);
             if (demo) {
                 const steps = ['מחפש יחידות…', 'קורא תקלות ממחשב מנוע…', 'קורא תקלות מגיר…'];
@@ -788,6 +788,19 @@ mgu.run({
         };
         const livePages = () => livePage(
             liveRowsForGroup(latest.live ? latest.live.rows : [], liveUi.group), liveUi.page).pages;
+        // open the detail card for list index i; fromNew remembers the
+        // new-faults window as the place back returns to
+        const selectFault = (i, fromNew) => {
+            const n = visibleFaults(faults.list).length;
+            if (i < 0 || i >= n) return;
+            faults.selected = i;
+            faults.selectedFromNew = !!fromNew;
+            const g = view.FAULT_SCROLL.detail;
+            let sc = faults.detailScroll || 0;
+            if (i * g.pitch < sc) sc = i * g.pitch;
+            if (i * g.pitch + g.rowH > sc + g.h) sc = i * g.pitch + g.rowH - g.h;
+            faults.detailScroll = clampFaultScroll(sc, n, g.pitch, g.rowH, g.h);
+        };
         const actions = {
             mode: guard('actMode', (i) => setMode(i)),
             gaugesSub: guard('actGaugesSub', (sub) => setGaugesSub(sub)),
@@ -837,29 +850,55 @@ mgu.run({
                 const g = view.FAULT_SCROLL.main, n = visibleFaults(faults.list).length;
                 faults.scroll = clampFaultScroll((faults.scroll || 0) - g.h, n, g.pitch, g.rowH, g.h);
             }),
-            // tap a fault row -> Hebrew detail card; back -> list.
-            // Index is into the filtered (active/confirmed/pending) list.
-            // The detail list scrolls just enough to show the selection.
-            faultsSelect: guard('actFaultsSelect', (i) => {
-                const n = visibleFaults(faults.list).length;
-                if (i >= 0 && i < n) {
-                    faults.selected = i;
-                    const g = view.FAULT_SCROLL.detail;
-                    let sc = faults.detailScroll || 0;
-                    if (i * g.pitch < sc) sc = i * g.pitch;
-                    if (i * g.pitch + g.rowH > sc + g.h) sc = i * g.pitch + g.rowH - g.h;
-                    faults.detailScroll = clampFaultScroll(sc, n, g.pitch, g.rowH, g.h);
-                }
+            // tap a fault row -> Hebrew detail card; back -> list, or
+            // back to the new-faults window when the detail was opened
+            // from there (owner). Index is into the filtered
+            // (active/confirmed/pending) list. The detail list scrolls
+            // just enough to show the selection.
+            faultsSelect: guard('actFaultsSelect', (i) =>
+                selectFault(i, faults.selectedFromNew)),
+            faultsBack: guard('actFaultsBack', () => {
+                const backToNew = faults.selectedFromNew && faults.newList.length;
+                faults.selected = null; faults.selectedFromNew = false;
+                faults.newOpen = !!backToNew;
             }),
-            faultsBack: guard('actFaultsBack', () => { faults.selected = null; }),
-            // new-faults window: permanent button reopens it, view jumps
-            // to the first new fault in the regular list, close hides it
+            // new-faults window: permanent button reopens it, a short
+            // tap on a new fault opens its detail card (back returns
+            // to this window), view jumps to the first new fault in
+            // the regular list, close hides it
             faultsNewOpen: guard('actFaultsNewOpen', () => {
                 if (faults.newList.length) faults.newOpen = true;
             }),
-            faultsNewClose: guard('actFaultsNewClose', () => { faults.newOpen = false; }),
+            faultsNewClose: guard('actFaultsNewClose', () => {
+                faults.newOpen = false; faults.selectedFromNew = false;
+            }),
+            faultsNewSelect: guard('actFaultsNewSelect', (i) => {
+                const nlist = visibleFaults(faults.newList || []);
+                if (i < 0 || i >= nlist.length) return;
+                const key = faultKey(nlist[i]);
+                let list = visibleFaults(faults.list);
+                let at = list.findIndex((f) => faultKey(f) === key);
+                if (at < 0) {
+                    // reopened after a restart, before any scan: the
+                    // detail needs a list - seed it from the saved
+                    // previous scan (or just the new faults)
+                    const seed = (prevFaults || []).some((f) => faultKey(f) === key)
+                        ? prevFaults : nlist;
+                    faults.list = seed.slice();
+                    list = visibleFaults(faults.list);
+                    at = list.findIndex((f) => faultKey(f) === key);
+                    if (at < 0) return;
+                    faults.total = list.length;
+                    if (faults.phase === 'idle') {
+                        faults.phase = 'done'; faults.message = 'מהסריקה הקודמת';
+                    }
+                }
+                faults.newOpen = false;
+                selectFault(at, true);
+            }),
             faultsNewView: guard('actFaultsNewView', () => {
                 faults.newOpen = false; faults.selected = null;
+                faults.selectedFromNew = false;
                 const list = visibleFaults(faults.list);
                 const first = faults.newList.length ? faultKey(faults.newList[0]) : null;
                 const g = view.FAULT_SCROLL.main;
@@ -973,30 +1012,36 @@ mgu.run({
                 if (mode === 5 && inRect(view.discoveryRects().button)) { actions.discovery(); return; }
                 if (mode === 6) {
                     const fr = view.faultsRects();
+                    const rowAt = (geom, scroll, count) => {
+                        if (!inRect(geom)) return -1;
+                        const rel = y - geom.y + scroll;
+                        const at = Math.floor(rel / geom.pitch);
+                        return (at >= 0 && at < count && rel - at * geom.pitch < geom.rowH)
+                            ? at : -1;
+                    };
                     if (faults.newOpen && faults.newList.length) {
                         if (inRect(fr.newView)) { actions.faultsNewView(); return; }
                         if (inRect(fr.newClose)) { actions.faultsNewClose(); return; }
+                        // short tap on a new fault -> its detail card
+                        // (a drag scrolls instead and never reaches here)
+                        const nlist = visibleFaults(faults.newList);
+                        const nscroll = view.faultScrolls(faults, [], nlist).new;
+                        const at = rowAt(view.FAULT_SCROLL.new, nscroll, nlist.length);
+                        if (at >= 0) actions.faultsNewSelect(at);
                         return; // popup blocks the list underneath
                     }
                     if (faults.phase === 'running' && inRect(fr.scanStop)) { actions.faults(); return; }
                     if (inRect(fr.newBtn)) { actions.faultsNewOpen(); return; }
                     const flist = visibleFaults(faults.list);
                     const scrolls = view.faultScrolls(faults, flist, faults.newList);
-                    const rowAt = (geom, scroll) => {
-                        if (!inRect(geom)) return -1;
-                        const rel = y - geom.y + scroll;
-                        const at = Math.floor(rel / geom.pitch);
-                        return (at >= 0 && at < flist.length && rel - at * geom.pitch < geom.rowH)
-                            ? at : -1;
-                    };
                     if (faults.selected !== null && faults.selected !== undefined && flist.length) {
                         if (inRect(fr.back)) { actions.faultsBack(); return; }
-                        const at = rowAt(view.FAULT_SCROLL.detail, scrolls.detail);
+                        const at = rowAt(view.FAULT_SCROLL.detail, scrolls.detail, flist.length);
                         if (at >= 0) actions.faultsSelect(at);
                         return;
                     }
                     if (inRect(fr.button)) { actions.faults(); return; }
-                    const at = rowAt(view.FAULT_SCROLL.main, scrolls.main);
+                    const at = rowAt(view.FAULT_SCROLL.main, scrolls.main, flist.length);
                     if (at >= 0) actions.faultsSelect(at);
                 }
         });

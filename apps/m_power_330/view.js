@@ -2916,6 +2916,21 @@ function registerTargets(cv, state) {
         const fr = faultsRects();
         const f = state.faults || {};
         if (f.newOpen && f.newList && f.newList.length) {
+            // each new fault row is a target opening its detail card
+            // (clipped drawn rect, like the main/detail lists; a finger
+            // drag still scrolls via main.js onTouch, which suppresses
+            // the tap, so only a short press lands here)
+            const nlist = visibleFaults(f.newList);
+            const geom = FAULT_SCROLL.new;
+            const scroll = faultScrolls(f, [], nlist).new;
+            const range = faultVisibleRange(scroll, nlist.length, geom.pitch, geom.rowH, geom.h);
+            if (range) for (let i = range.first; i <= range.last; i++) {
+                const y = geom.y + i * geom.pitch - scroll;
+                const top = Math.max(geom.y, y), bottom = Math.min(geom.y + geom.h, y + geom.rowH);
+                if (bottom - top >= 12)
+                    t({ x: geom.x, y: top, w: geom.w, h: bottom - top },
+                        () => a.faultsNewSelect(i), 'faults-new-row-' + i);
+            }
             t(fr.newView, () => a.faultsNewView(), 'faults-new-view');
             t(fr.newClose, () => a.faultsNewClose(), 'faults-new-close');
         } else if (f.phase === 'running') {
